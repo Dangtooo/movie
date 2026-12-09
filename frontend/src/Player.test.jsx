@@ -1,0 +1,148 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, fireEvent, screen, cleanup, act } from '@testing-library/react';
+import Player from './Player';
+import { api } from './api';
+import Hls from 'hls.js';
+const mocks = vi.hoisted(() => ({ instances: [] }));
+vi.mock('./api', () => ({ api: vi.fn(() => Promise.resolve({ saved: true })), getSessionVersion:()=>0 }));
+vi.mock('hls.js', () => {
+  class MockHls {
+    static isSupported = vi.fn(()=>true);
+    static DefaultConfig={loader:class {load(context,config,callbacks){this.callbacks=callbacks;}}};
+    static Events = { ERROR: 'error', LEVEL_LOADED:'levelLoaded' };
+    static ErrorTypes = { MEDIA_ERROR: 'media' };
+    constructor(config) { this.config=config;this.handlers = {}; mocks.instances.push(this); }
+    loadSource = vi.fn(); attachMedia = vi.fn(); destroy = vi.fn(); recoverMediaError = vi.fn();
+    on(name, fn) { this.handlers[name] = fn; }
+  }
+  return { default: MockHls };
+});
+const movie = { slug: 'movie', name: 'Phim thử' };
+const server = { id: 'server-b' };
+const episode = { slug: 'tap-1', name: 'Tập 1', link_m3u8: 'https://cdn.test/one.m3u8', link_embed: 'https://embed.test/one' };
+let native = '';
+beforeEach(() => {
+  api.mockClear(); mocks.instances.length = 0; native = '';Hls.isSupported.mockReturnValue(true);
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(() => native);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+});
+afterEach(() => { cleanup(); vi.useRealTimers();vi.unstubAllGlobals(); });
+async function mount(overrides={}) {
+  let result;
+  await act(async () => { result = render(<Player movie={movie} server={server} episode={episode} {...overrides}/>); });
+  return result;
+}
+describe('player lifecycle and persistence', () => {
+  it('filters before buffering, has no ad-seek control, and maps source resume/progress onto the clean timeline',async()=>{
+    const source='https://s6.kkphimplayer6.com/movie/index.m3u8';
+    const {container}=await mount({episode:{...episode,link_m3u8:source},progress:{position:950}});const video=container.querySelector('video');
+    const loader=new mocks.instances[0].config.pLoader({});const success=vi.fn();loader.load({url:source},{},{onSuccess:success});
+    const text='#EXTM3U\n#EXTINF:900,\nfilm.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:30,\n/v9/'+'a'.repeat(32)+'/segment_0001.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:570,\nfilm2.ts\n#EXT-X-ENDLIST';
+    act(()=>loader.callbacks.onSuccess({url:source,data:text},{},{url:source},null));
+    expect(success.mock.calls[0][0].data).not.toContain('/v9/');
+    Object.defineProperty(video,'duration',{value:1470,configurable:true});fireEvent.loadedMetadata(video);expect(video.currentTime).toBe(920);
+    video.currentTime=900.2;fireEvent.timeUpdate(video);expect(video.currentTime).toBe(900.2);
+    await act(async()=>fireEvent.pause(video));expect(JSON.parse(api.mock.calls.at(-1)[1].body)).toMatchObject({position:930.2,duration:1500});
+    expect(screen.queryByRole('button',{name:'Tự bỏ qua quảng cáo'})).toBeNull();expect(document.body.textContent).not.toContain('Đã bỏ qua quảng cáo');
+  });
+  it('waits for metadata before restoring time; saves measured time on pause', async () => {
+    const { container } = await mount({ progress: { position: 42, completed: false } });
+    const video = container.querySelector('video');
+    Object.defineProperty(video, 'duration', { value: 200, configurable: true });
+    expect(video.currentTime).toBe(0);
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(42);
+    video.currentTime = 49;
+    fireEvent.pause(video);
+    expect(JSON.parse(api.mock.calls.at(-1)[1].body)).toMatchObject({ position: 49, duration: 200, server: 'server-b', episode_slug: 'tap-1' });
+  });
+  it('destroys the old HLS instance and removes listeners', async () => {
+    const { container, unmount } = await mount();
+    const video = container.querySelector('video');
+    const hls = mocks.instances[0];
+    unmount();
+    expect(hls.destroy).toHaveBeenCalledOnce();
+    const count = api.mock.calls.length;
+    fireEvent.pause(video);
+    expect(api.mock.calls.length).toBe(count);
+  });
+  it('allows embed fallback after a fatal HLS failure without fake timestamps', async () => {
+    const { container } = await mount();
+    act(() => mocks.instances[0].handlers.error(null, { fatal: true, type: 'network' }));
+    expect(screen.getByRole('alert').textContent).toContain('không phát được');
+    await act(async () => fireEvent.click(screen.getByText('Nguồn nhúng')));
+    expect(container.querySelector('video')).toBeNull();
+    expect(container.querySelector('iframe')).not.toBeNull();
+    const external=screen.getByRole('link',{name:'Mở trình phát'});
+    expect(external.getAttribute('href')).toBe(episode.link_embed);
+    expect(external.getAttribute('target')).toBe('_blank');
+    expect(external.getAttribute('rel')).toContain('noreferrer');
+    const body = JSON.parse(api.mock.calls.at(-1)[1].body);
+    expect(body).not.toHaveProperty('position');
+    expect(body).not.toHaveProperty('duration');
+  });
+  it('prefers hls.js filtering even when native HLS is available', async () => {
+    native='maybe';await mount();expect(mocks.instances).toHaveLength(1);expect(mocks.instances[0].loadSource).toHaveBeenCalledWith(episode.link_m3u8);
+  });
+  it('prepares native HLS before assigning its source when MSE is unavailable',async()=>{
+    native='maybe';Hls.isSupported.mockReturnValue(false);vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,url:episode.link_m3u8,text:async()=>'#EXTM3U\n#EXTINF:200,\nfilm.ts\n#EXT-X-ENDLIST'}));
+    const {container}=await mount();expect(mocks.instances).toHaveLength(0);expect(container.querySelector('video').getAttribute('src')).toBe(episode.link_m3u8);
+  });
+  it('saves roughly every 15 seconds, not on every timeupdate', async () => {
+    vi.useFakeTimers();
+    const { container } = await mount();
+    const video = container.querySelector('video');
+    Object.defineProperty(video, 'duration', { value: 200, configurable: true });
+    fireEvent.loadedMetadata(video);
+    fireEvent.timeUpdate(video);
+    const count = api.mock.calls.length;
+    act(() => vi.advanceTimersByTime(1000));
+    fireEvent.timeUpdate(video);
+    expect(api.mock.calls.length).toBe(count);
+    act(() => vi.advanceTimersByTime(15000));
+    video.currentTime = 16;
+    fireEvent.timeUpdate(video);
+    expect(api.mock.calls.length).toBe(count + 1);
+  });
+  it('reports ended so the page can offer the next episode', async () => {
+    const onEnded = vi.fn();
+    const { container } = await mount({ onEnded });
+    const video = container.querySelector('video');
+    Object.defineProperty(video, 'duration', { value: 200, configurable: true });
+    fireEvent.loadedMetadata(video); video.currentTime = 200;
+    fireEvent.ended(video);
+    expect(onEnded).toHaveBeenCalledOnce();
+    expect(JSON.parse(api.mock.calls.at(-1)[1].body)).toMatchObject({ position: 200, duration: 200 });
+  });
+  it('auto-hides custom controls after three seconds and restores them on pointer movement', async () => {
+    vi.useFakeTimers();
+    const { container } = await mount();
+    const video = container.querySelector('video');
+    Object.defineProperty(video, 'paused', { value: false, configurable: true });
+    fireEvent.play(video);
+    await act(async () => vi.advanceTimersByTime(3100));
+    expect(container.querySelector('.player-ui').classList.contains('visible')).toBe(false);
+    fireEvent.pointerMove(container.querySelector('.video-player'));
+    expect(container.querySelector('.player-ui').classList.contains('visible')).toBe(true);
+  });
+  it('implements keyboard seek, mute and actual playback speed controls', async () => {
+    const { container } = await mount();
+    const video = container.querySelector('video');
+    Object.defineProperty(video, 'duration', { value: 200, configurable: true });
+    fireEvent.loadedMetadata(video); video.currentTime = 50;
+    fireEvent.keyDown(document.body, { key: 'l' }); expect(video.currentTime).toBe(60);
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' }); expect(video.currentTime).toBe(55);
+    fireEvent.keyDown(document.body, { key: 'm' }); expect(video.muted).toBe(true);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tốc độ' }), { target: { value: '1.5' } });
+    expect(video.playbackRate).toBe(1.5);
+  });
+  it('does not restore a saved position outside the current duration', async () => {
+    const { container } = await mount({ progress: { position: 999, completed: false } });
+    const video = container.querySelector('video');
+    Object.defineProperty(video, 'duration', { value: 100, configurable: true });
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(0);
+  });
+});
