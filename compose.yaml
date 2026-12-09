@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-movie}
+      POSTGRES_USER: ${POSTGRES_USER:-movie}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-movie_local_change_me}
+    volumes:
+      - movie_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-movie}:${POSTGRES_PASSWORD:-movie_local_change_me}@db:5432/${POSTGRES_DB:-movie}
+      KKPHIM_BASE_URL: ${KKPHIM_BASE_URL:-https://phimapi.com}
+      NGUONC_BASE_URL: ${NGUONC_BASE_URL:-https://phim.nguonc.com}
+      CATALOG_AUTOSYNC: ${CATALOG_AUTOSYNC:-true}
+      CATALOG_REFRESH_SECONDS: ${CATALOG_REFRESH_SECONDS:-21600}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TMDB_KEY: ${TMDB_KEY:-}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  movie_data:

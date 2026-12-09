@@ -1,0 +1,122 @@
+"""A single paginated catalog, backed by an atomically published metadata snapshot."""
+import asyncio
+import math
+
+from fastapi import HTTPException
+from sqlalchemy import select, func, insert, delete
+
+from .db import CatalogEntry, CatalogState, now
+from .catalog_checkpoint import CheckpointMixin
+from .identity import fold
+from .schemas import MovieCard, MovieList, MovieArtwork, Pagination
+
+TYPE_KEYS = {"phim-le": "single", "phim-bo": "series", "hoat-hinh": "hoathinh", "tv-shows": "tvshows"}
+
+
+class CatalogStore(CheckpointMixin):
+    def __init__(self, factory):
+        self.factory = factory
+
+    def state(self):
+        with self.factory() as db:
+            state = db.get(CatalogState, "active")
+            return {"generation": state.generation, "updated_at": state.updated_at, "stats": state.stats} if state else None
+
+    def lookup(self, slug):
+        with self.factory() as db:
+            state = db.get(CatalogState, "active")
+            if not state:
+                return None
+            row = db.scalar(select(CatalogEntry).where(CatalogEntry.generation == state.generation,
+                                                       CatalogEntry.public_slug == slug))
+            return {"provider": row.provider, "source_slug": row.source_slug} if row else None
+
+    def listing(self, page=1, keyword="", type="", category="", country="", year=None,
+                sort_field="", sort_type="desc", limit=24):
+        with self.factory() as db:
+            state = db.get(CatalogState, "active")
+            if not state:
+                return None
+            conditions = [CatalogEntry.generation == state.generation, CatalogEntry.included.is_(True)]
+            if type:
+                conditions.append(CatalogEntry.movie_type == TYPE_KEYS[type])
+            if category:
+                conditions.append(CatalogEntry.categories.contains("|" + category + "|", autoescape=True))
+            if country:
+                conditions.append(CatalogEntry.countries.contains("|" + country + "|", autoescape=True))
+            if year:
+                conditions.append(CatalogEntry.year == year)
+            for word in fold(keyword).split():
+                conditions.append(CatalogEntry.search_text.contains(word, autoescape=True))
+            total = db.scalar(select(func.count()).select_from(CatalogEntry).where(*conditions))
+            column = CatalogEntry.year if sort_field == "year" else CatalogEntry.public_slug if sort_field == "_id" else CatalogEntry.modified_at
+            order = column.asc() if sort_type == "asc" else column.desc()
+            rows = db.scalars(select(CatalogEntry).where(*conditions).order_by(order.nulls_last(), CatalogEntry.public_slug.asc())
+                              .offset((page - 1) * limit).limit(limit)).all()
+            return MovieList(items=[MovieCard(**row.payload) for row in rows], pagination=Pagination(
+                currentPage=page, totalPages=math.ceil(total / limit), totalItems=total, totalItemsPerPage=limit))
+
+    def publish(self, entries, stats, generation):
+        """No partial pages become visible. Retain the previous generation for in-flight readers."""
+        with self.factory() as db, db.begin():
+            previous = db.get(CatalogState, "active")
+            keep = [generation] + ([previous.generation] if previous else [])
+            for offset in range(0, len(entries), 500):
+                db.execute(insert(CatalogEntry), entries[offset:offset + 500])
+            if previous:
+                previous.generation, previous.updated_at, previous.stats = generation, now(), stats
+            else:
+                db.add(CatalogState(key="active", generation=generation, updated_at=now(), stats=stats))
+            db.execute(delete(CatalogEntry).where(CatalogEntry.generation.not_in(keep)))
+
+
+class UnifiedCatalog:
+    def __init__(self, primary, secondary, store):
+        self.primary, self.secondary, self.store = primary, secondary, store
+        self.sync_status = {"syncing": False, "phase": "idle", "completed": 0, "total": 0}
+
+    async def listing(self, *args, **kwargs):
+        result = await asyncio.to_thread(self.store.listing, *args, **kwargs)
+        return result if result is not None else await self.primary.listing(*args, **kwargs)
+
+    async def detail(self, slug):
+        location = await asyncio.to_thread(self.store.lookup, slug)
+        if location:
+            client = self.primary if location["provider"] == "kk" else self.secondary
+            result = await client.detail(location["source_slug"])
+        else:
+            try:
+                result = await self.primary.detail(slug)
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                result = await self.secondary.detail(slug)
+        # Public IDs never change with a source's slug, and private progress uses this same ID.
+        return result.model_copy(update={"slug": slug})
+
+    async def artwork(self, slug):
+        location = await asyncio.to_thread(self.store.lookup, slug)
+        if location and location["provider"] != "kk":
+            return MovieArtwork()
+        return await self.primary.artwork(location["source_slug"] if location else slug)
+
+    async def catalog(self, kind):
+        state = await asyncio.to_thread(self.store.state)
+        field = "categories" if kind == "the-loai" else "countries"
+        if state and field in state["stats"]:
+            return state["stats"][field]
+        return await self.primary.catalog(kind)
+
+    async def get(self, *args, **kwargs):
+        # Optional TMDB discovery still uses the primary provider's supported resolver.
+        return await self.primary.get(*args, **kwargs)
+
+    async def status(self):
+        state = await asyncio.to_thread(self.store.state)
+        job = await asyncio.to_thread(self.store.checkpoint)
+        return {**(job or {}), **self.sync_status, "ready": bool(state),
+                "complete": bool(state and state["stats"].get("complete", True)),
+                "totalMovies": state["stats"]["total"] if state else None,
+                "addedMovies": state["stats"].get("added",0) if state else 0,
+                "pendingPages": len((job or {}).get("pending_pages",[])),
+                "updatedAt": state["updated_at"].isoformat() if state else None}
