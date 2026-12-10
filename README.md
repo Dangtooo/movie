@@ -2,7 +2,11 @@
 
 Website xem phim tiếng Việt, giao diện theo `CLAUDE_PROMPT.md` và landing đăng ký/đăng nhập theo `LANDING.md`, bằng **React, Vite, CSS và Motion**. Giữ backend **FastAPI + httpx + SQLAlchemy + Alembic + PostgreSQL** và dữ liệu phim thật từ KKPhim + NguonC. Không sử dụng tên, logo hoặc tài nguyên Netflix.
 
-## Chạy
+## Deploy Cloudflare + Supabase, không Docker
+
+Xem **[docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)**: frontend + API trên Workers, PostgreSQL trên Supabase qua Hyperdrive, giữ giao diện/player/API và importer cũ. Chỉ cần điền Hyperdrive ID, kết nối DB và secret đồng bộ. Hướng dẫn thao tác dashboard Free: **[DEPLOY_CLOUDFLARE_WEB_FREE.md](docs/DEPLOY_CLOUDFLARE_WEB_FREE.md)**. Đã bỏ cấu hình CPU riêng của Paid, nhưng **chưa xác minh toàn bộ API vừa CPU Workers Free**; không hạ PBKDF2 600.000 vòng hoặc hứa chạy miễn phí ổn định.
+
+## Chạy local bằng Docker (tùy chọn)
 
 Cần Docker Desktop / Engine đang hoạt động và Compose v2.
 

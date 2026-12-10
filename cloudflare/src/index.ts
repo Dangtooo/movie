@@ -1,0 +1,142 @@
+import { Hono } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { Database } from './db';
+import { ApiError, type Env } from './types';
+import { authenticate, cookie, currentAccount, requireAccount, sessionCookie, userJson, type AppEnv } from './auth';
+import { tokenHash } from './passwords';
+import { detail, lookup, movieJson, progressJson, source, storeMovie } from './source';
+import { catalogs, catalogStatus, listing } from './catalog';
+import { jsonBody, slug } from './validation';
+
+export const app = new Hono<AppEnv>();
+app.onError((error,c) => {
+  if (error instanceof ApiError) {
+    for (const [key,value] of Object.entries(error.headers)) c.header(key,value);
+    return c.json({ detail:error.message },error.status as ContentfulStatusCode);
+  }
+  // Don't expose SQL, provider responses or secrets through JSON or logs.
+  console.error('Cinevo API request failed', { type:error.name });
+  return c.json({ detail:'Dịch vụ tạm thời không phản hồi. Vui lòng thử lại.' },503);
+});
+app.use('*',async (c,next) => {
+  const db = new Database(c.env); c.set('db',db);
+  try { await next(); } finally { c.executionCtx.waitUntil(db.close().catch(() => {})); }
+});
+app.use('/api/*',async (c,next) => {
+  c.header('Cache-Control','no-store');
+  c.header('X-Content-Type-Options','nosniff');
+  if (['POST','PUT','DELETE','PATCH'].includes(c.req.method)) {
+    const origin = c.req.header('Origin');
+    if (origin && origin !== new URL(c.req.url).origin) throw new ApiError(403,'Yêu cầu khác nguồn bị từ chối.');
+  }
+  if (c.req.path.startsWith('/api/auth/') && Number(c.req.header('Content-Length') ?? 0) > 8192)
+    throw new ApiError(413,'Nội dung gửi lên quá lớn.');
+  await next();
+});
+app.get('/api/health',async c => {
+  await c.get('db').query('SELECT 1'); return c.json({ status:'ok' });
+});
+app.get('/api/auth/me',async c => {
+  const account = await currentAccount(c);
+  if (!account && cookie(c.req.raw,'cinevo_session')) c.header('Set-Cookie',sessionCookie(''));
+  return c.json({ user:userJson(account) });
+});
+app.post('/api/auth/register',c => authenticate(c,true));
+app.post('/api/auth/login',c => authenticate(c,false));
+app.post('/api/auth/logout',async c => {
+  const raw = cookie(c.req.raw,'cinevo_session');
+  if (raw) await c.get('db').query('DELETE FROM account_sessions WHERE token_hash=$1',[await tokenHash(raw)]);
+  c.header('Set-Cookie',sessionCookie(''));
+  c.header('Set-Cookie','viewer=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',{ append:true });
+  return c.json({ user:null });
+});
+const protectedPaths = ['/api/viewer','/api/catalogs','/api/catalog-status','/api/featured','/api/discovery',
+  '/api/movies','/api/movies/*','/api/favorites','/api/favorites/*','/api/library/*','/api/progress/*','/api/continue'];
+for (const path of protectedPaths) app.use(path,async (c,next) => {
+  const privateData = /^\/api\/(viewer|favorites|library|progress|continue)(\/|$)/.test(c.req.path);
+  await requireAccount(c,privateData); await next();
+});
+app.get('/api/viewer',c => c.json({ guest:false }));
+app.get('/api/catalogs',async c => c.json(await catalogs(c.env,c.get('db'))));
+app.get('/api/catalog-status',async c => c.json(await catalogStatus(c.get('db'))));
+app.get('/api/featured',async c => c.json(await source(c.env,{ operation:'listing' })));
+app.get('/api/discovery',async c => c.json(await source(c.env,{ operation:'discovery' })));
+app.get('/api/movies',async c => c.json(await listing(c.env,c.get('db'),new URL(c.req.url))));
+app.get('/api/movies/:slug/images',async c => {
+  const id = slug(c.req.param('slug')); const location = await lookup(c.get('db'),id);
+  return c.json(location && location.provider !== 'kk' ? { backdrops:[] }
+    : await source(c.env,{ operation:'artwork',slug:location?.source_slug ?? id }));
+});
+app.get('/api/movies/:slug',async c => c.json(await detail(c.env,c.get('db'),slug(c.req.param('slug')))));
+app.get('/api/favorites',async c => {
+  const rows = await c.get('db').query(`SELECT m.* FROM movies m JOIN favorites f ON f.movie_id=m.id
+    WHERE f.profile_id=$1 ORDER BY f.created_at DESC`,[c.get('account')!.profile_id]);
+  return c.json({ items:rows.map(movieJson) });
+});
+app.put('/api/favorites/:slug',async c => {
+  const db = c.get('db'); const movie = await detail(c.env,db,slug(c.req.param('slug')));
+  await db.transaction(async () => {
+    const stored = await storeMovie(db,movie);
+    await db.query(`INSERT INTO favorites (profile_id,movie_id,created_at) VALUES ($1,$2,now())
+      ON CONFLICT (profile_id,movie_id) DO NOTHING`,[c.get('account')!.profile_id,stored.id]);
+  });
+  return c.json({ favorite:true });
+});
+app.delete('/api/favorites/:slug',async c => {
+  await c.get('db').query(`DELETE FROM favorites WHERE profile_id=$1
+    AND movie_id IN (SELECT id FROM movies WHERE slug=$2)`,[c.get('account')!.profile_id,slug(c.req.param('slug'))]);
+  return c.json({ favorite:false });
+});
+app.get('/api/library/:slug',async c => {
+  const db = c.get('db'); const id = slug(c.req.param('slug')); const profile = c.get('account')!.profile_id;
+  const movies = await db.query('SELECT id FROM movies WHERE slug=$1',[id]);
+  if (!movies.length) return c.json({ favorite:false,progress:[] });
+  const favorites = await db.query('SELECT id FROM favorites WHERE profile_id=$1 AND movie_id=$2',[profile,movies[0].id]);
+  const progress = await db.query(`SELECT * FROM watch_progress WHERE profile_id=$1 AND movie_id=$2
+    ORDER BY updated_at DESC,id DESC`,[profile,movies[0].id]);
+  return c.json({ favorite:!!favorites.length,progress:progress.map(progressJson) });
+});
+app.post('/api/progress/:slug',async c => {
+  const db = c.get('db'); const id = slug(c.req.param('slug'));
+  const body = await source(c.env,{ operation:'progress_input',params:await jsonBody(c.req.raw) });
+  const movie = await detail(c.env,db,id);
+  const server = movie.episodes.find((s: any) => s.id === body.server);
+  const episode = server?.server_data.find((e: any) => e.slug === body.episode_slug);
+  if (!episode || !(episode.link_m3u8 || episode.link_embed)) throw new ApiError(422,'Server hoặc tập không có nguồn phát hợp lệ.');
+  const version = body.event_version ?? Number((await db.query(`SELECT floor(extract(epoch FROM clock_timestamp())*1000000)::bigint AS version`))[0].version);
+  const measured = body.position != null; const duration = body.duration ?? 0;
+  const position = measured ? (duration ? Math.min(body.position,duration) : body.position) : 0;
+  const completed = measured && duration > 0 && position >= duration*.95;
+  const accepted = await db.transaction(async () => {
+    const stored = await storeMovie(db,movie);
+    const updates = ['event_version=EXCLUDED.event_version','episode_name=EXCLUDED.episode_name','updated_at=EXCLUDED.updated_at'];
+    if (measured) {
+      updates.push('position=EXCLUDED.position','completed=EXCLUDED.completed');
+      if (body.duration != null) updates.push('duration=EXCLUDED.duration');
+    }
+    const rows = await db.query(`INSERT INTO watch_progress
+      (profile_id,movie_id,server,episode_slug,episode_name,event_version,position,duration,completed,updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+      ON CONFLICT (profile_id,movie_id,server,episode_slug) DO UPDATE SET ${updates.join(',')}
+      WHERE watch_progress.event_version<EXCLUDED.event_version RETURNING id`,
+      [c.get('account')!.profile_id,stored.id,body.server,body.episode_slug,episode.name,version,position,duration,completed]);
+    return !!rows.length;
+  });
+  return c.json({ saved:accepted,event_version:version });
+});
+app.get('/api/continue',async c => {
+  const rows = await c.get('db').query(`SELECT m.slug,m.name,m.poster_url,m.year,p.*
+    FROM (SELECT w.*,row_number() OVER (PARTITION BY movie_id ORDER BY updated_at DESC,id DESC) AS rank
+      FROM watch_progress w WHERE profile_id=$1 AND NOT completed) p JOIN movies m ON m.id=p.movie_id
+    WHERE p.rank=1 ORDER BY p.updated_at DESC LIMIT 30`,[c.get('account')!.profile_id]);
+  return c.json({ items:rows.map(row => ({ ...movieJson(row),progress:progressJson(row) })) });
+});
+app.notFound(c => c.json({ detail:'Not Found' },404));
+
+export default {
+  async fetch(request: Request,env: Env,ctx: ExecutionContext): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (path !== '/api' && !path.startsWith('/api/')) return env.ASSETS.fetch(request);
+    return app.fetch(request,env,ctx);
+  },
+} satisfies ExportedHandler<Env>;

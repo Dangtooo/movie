@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cinevo",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat"],
+  // No Paid-only CPU override. Free keeps its 10 ms CPU limit; real Free runtime is unverified.
+  // Password hashing remains 600,000 iterations; do not weaken it to fit a plan.
+  "assets": {
+    "directory": "../frontend/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*"]
+  },
+  "hyperdrive": [{
+    "binding": "DB",
+    // REQUIRED: replace with your Hyperdrive ID. Its query cache MUST be disabled.
+    "id": "00000000000000000000000000000000"
+  }],
+  "services": [{ "binding": "SOURCES", "service": "cinevo-sources" }],
+  "vars": { "SESSION_DAYS": "14" },
+  "observability": { "enabled": true }
+}
