@@ -13,8 +13,8 @@
     "run_worker_first": ["/api", "/api/*"]
   },
   "hyperdrive": [{
-    "binding": "HYPERDRIVE",
-    "id": "1413bd9079e04fe1ba45aa82012cda7a",
+    "binding": "DB",
+    "id": "1413bd9079e04fe1ba45aa82012cda7a"
   }],
   "services": [{ "binding": "SOURCES", "service": "cinevo-sources" }],
   "vars": { "SESSION_DAYS": "14" },
