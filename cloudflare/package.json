@@ -1,0 +1,31 @@
+{
+  "name": "cinevo-cloudflare",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "prepare:sources": "node scripts/build-sources.mjs",
+    "dev:sources": "npm run prepare:sources && cd sources && uv run pywrangler dev --port 8788",
+    "deploy:sources": "npm run prepare:sources && cd sources && uv run pywrangler deploy",
+    "check:sources": "npm run prepare:sources && cd sources && uv run pywrangler deploy --dry-run",
+    "build": "npm --prefix ../frontend run build",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "deploy:check": "wrangler deploy --dry-run",
+    "deploy": "npm run build && node scripts/check-deploy.mjs && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^5.0.1",
+    "pg": "^8.16.3",
+    "@noble/hashes": "^2.5.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261208.1",
+    "@types/pg": "^8.15.5",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.172.1"
+  }
+}

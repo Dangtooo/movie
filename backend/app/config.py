@@ -1,4 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
 
 
 class Settings(BaseSettings):
@@ -10,6 +11,16 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     session_days: int = 14
     tmdb_key: str = ""
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def postgres_driver(cls, value):
+        # Supabase Connect returns a plain PostgreSQL URL, not a SQLAlchemy driver URL.
+        if isinstance(value, str):
+            for prefix in ("postgres://", "postgresql://"):
+                if value.startswith(prefix):
+                    return "postgresql+psycopg://" + value[len(prefix):]
+        return value
+
     model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
 
 

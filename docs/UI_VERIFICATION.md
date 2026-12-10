@@ -2,7 +2,19 @@
 
 Thiết kế trang phim theo `CLAUDE_PROMPT.md`, thêm landing và tài khoản theo `LANDING.md`, thay cho bản scroll-ruler trước. Source UI dùng CSS và `motion/react`, chạy FastAPI/PostgreSQL với adapter hai nhà cung cấp.
 
-## Kết quả tự động
+## Cloudflare + Supabase — lớp triển khai mới
+
+- Không sửa file nào trong `frontend/` (kiểm tra bằng git diff). Giao diện/player/HLS/clock resume giữ nguyên source.
+- Frontend **84 tests / 17 files**; backend **97 tests**, PostgreSQL 17 thật, schema tách riêng; Worker **16 tests**, database tạm riêng. Không dùng Docker ở lượt này.
+- TypeScript check và hai lệnh Wrangler/Pywrangler **deploy --dry-run** thành công. API bundle khoảng **290 KiB / 66 KiB gzip**, Python source helper khoảng **10,1 MiB / 2,5 MiB gzip**.
+- Hai Worker đã chạy thực trong **workerd local**, qua service binding và Hyperdrive local tới database tạm: assets Vite, 401 khi chưa đăng nhập, đăng ký/đăng nhập, metadata thật `ke-tao-mua`, yêu thích, lưu/đọc lại giá trị tiến độ thử **123,5s**, từ chối event_version cũ, logout thu hồi ngay. Đây là test API với giá trị tổng hợp, **không phải đo thời gian phát video** ở lượt này.
+- Hash PBKDF2 **600.000 vòng** do Worker tạo được backend Python gốc xác minh thành công. Test có account isolation, merge guest/retire UUID, đăng ký đua, RLS/quyền browser, bộ lọc/count/sort/search và ID server nguồn bổ sung.
+- `npm audit` cho package Cloudflare: **0 vulnerabilities**. Không log mật khẩu, session token hoặc SQL parameters. Guard deploy chặn Hyperdrive ID mẫu và query cache chưa tắt.
+- **Chưa deploy cloud, chưa kết nối Supabase của người dùng**, chưa xác minh TLS/Hyperdrive origin hay hạn mức tài khoản thực tế. Lượt kiểm tra runtime trước dùng override CPU 5.000 ms. Theo yêu cầu Free mới, đã bỏ override này ở cả hai Worker; **chưa xác minh CPU thực tế trên Free**, không đại diện đã chạy Free thành công.
+- Importer gốc không đổi; CLI/lịch GitHub Actions thay vòng lặp nền, có heartbeat hết hiệu lực sau 90 giây. Chưa kích hoạt workflow hay nhập dữ liệu lên Supabase.
+- Hướng dẫn và vị trí cần điền: [DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md).
+
+## Kết quả tự động ở lượt UI trước (local Compose)
 
 - Frontend: **84 tests / 17 files passed**.
 - Backend: **82 passed**, chạy trong Compose với PostgreSQL thật qua `TEST_DATABASE_URL`; schema test được tách khỏi dữ liệu ứng dụng.

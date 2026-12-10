@@ -1,0 +1,10 @@
+{
+  "name": "cinevo-sources",
+  "main": "src/worker.py",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["python_workers"],
+  // Internal service binding only. Never expose this metadata helper as a public API.
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}
