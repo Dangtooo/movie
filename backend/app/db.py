@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (create_engine, String, Integer, Float, Boolean, DateTime,
-                        ForeignKey, UniqueConstraint, Index, BigInteger, JSON, Text, false)
+                        ForeignKey, ForeignKeyConstraint, CheckConstraint, UniqueConstraint, Index, BigInteger, JSON, Text, false, true)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from .config import settings
 
@@ -95,6 +95,55 @@ class CatalogEntry(Base):
     categories: Mapped[str] = mapped_column(Text)
     countries: Mapped[str] = mapped_column(Text)
     modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SourceItem(Base):
+    __tablename__ = "source_items"
+    __table_args__ = (
+        CheckConstraint("provider IN ('kk','nc')", name="ck_source_provider"),
+        CheckConstraint("status IN ('pending','included','duplicate','ambiguous')", name="ck_source_status"),
+        Index("ix_source_tmdb", "provider", "tmdb_type", "tmdb_id", "season"),
+        Index("ix_source_imdb", "provider", "imdb_id", "season"),
+        Index("ix_source_slug_year", "provider", "norm_slug", "year", "season"),
+        Index("ix_source_title_year", "provider", "norm_title", "year", "season"),
+        Index("ix_source_origin_year", "provider", "norm_origin_title", "year", "season"),
+        Index("ix_source_work", "provider", "status", "slug"),
+        Index("ix_source_dirty", "dirty", "provider", "slug"),
+    )
+    provider: Mapped[str] = mapped_column(String(16), primary_key=True)
+    slug: Mapped[str] = mapped_column(String(300), primary_key=True)
+    modified: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    payload: Mapped[dict] = mapped_column(JSON)
+    kind: Mapped[str] = mapped_column(String(10), default="")
+    tmdb_type: Mapped[str] = mapped_column(String(10), default="")
+    tmdb_id: Mapped[str] = mapped_column(String(100), default="")
+    imdb_id: Mapped[str] = mapped_column(String(100), default="")
+    season: Mapped[int | None] = mapped_column(Integer)
+    year: Mapped[int | None] = mapped_column(Integer)
+    norm_slug: Mapped[str] = mapped_column(String(500))
+    norm_title: Mapped[str] = mapped_column(String(1000))
+    norm_origin_title: Mapped[str] = mapped_column(String(1000))
+    sequel: Mapped[int | None] = mapped_column(Integer)
+    matched_to: Mapped[str | None] = mapped_column(String(300))
+    match_method: Mapped[str | None] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    present: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    dirty: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    detail_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SourceTitle(Base):
+    """Alternative original titles, so SQL and MovieMatcher share slash-alias semantics."""
+    __tablename__ = "source_titles"
+    __table_args__ = (
+        ForeignKeyConstraint(["provider", "slug"], ["source_items.provider", "source_items.slug"], ondelete="CASCADE"),
+        Index("ix_source_title_lookup", "title", "provider", "slug"),
+    )
+    provider: Mapped[str] = mapped_column(String(16), primary_key=True)
+    slug: Mapped[str] = mapped_column(String(300), primary_key=True)
+    title: Mapped[str] = mapped_column(String(1000), primary_key=True)
 
 
 class Favorite(Base):
