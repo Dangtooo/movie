@@ -11,7 +11,8 @@ from .db import CatalogState, now, insert_for
 def utc(value):
     if isinstance(value, str):
         value = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+    if value is None:return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def retry_seconds(value, at):
@@ -82,19 +83,27 @@ class SourceGuard:
     async def call(self, client, operation):
         # Real clients guard each physical request, including metadata/JSON errors.
         if getattr(client,"source_guard",None) is self:
+            client._guard_operation_depth=getattr(client,'_guard_operation_depth',0)+1
             try:
-                return await operation()
-            except HTTPException as error:
-                if not isinstance(error,SourceCooldown) and error.status_code!=404 and not hasattr(error,'upstream_status'):
-                    await asyncio.to_thread(self.after,error)
+                result=await operation()
+            except asyncio.CancelledError:
                 raise
+            except Exception as error:
+                if not isinstance(error,SourceCooldown) and not hasattr(error,'upstream_status'):
+                    await asyncio.to_thread(self.after,None if getattr(error,'status_code',None)==404 else error)
+                raise
+            else:
+                await asyncio.to_thread(self.after)
+                return result
+            finally:
+                client._guard_operation_depth-=1
         await asyncio.to_thread(self.before)
         try:
             result = await operation()
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            await asyncio.to_thread(self.after,error)
+            await asyncio.to_thread(self.after,None if getattr(error,'status_code',None)==404 else error)
             raise
         await asyncio.to_thread(self.after)
         return result

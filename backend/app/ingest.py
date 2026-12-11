@@ -106,7 +106,7 @@ async def ingest_provider(client, factory, provider, *, full=False, due_only=Fal
         job.update(run_id=str(uuid.uuid4()), phase='backfill' if rescan else 'delta', next_page=1,
                    run_started_at=at.isoformat(), crawl_started_at=at.isoformat() if rescan else job.get('crawl_started_at'),
                    cutoff=job.get('watermark') if not rescan else None, previous_modified=None,
-                   ordered=True, pages_this_run=0)
+                   ordered=True, pages_this_run=0, source_total_at_start=None, pagination_drift=False)
         with factory() as db, db.begin():
             save_checkpoint(db, provider, job)
     before = guard.state().get('requests_total',0)
@@ -117,18 +117,34 @@ async def ingest_provider(client, factory, provider, *, full=False, due_only=Fal
             # These are existing adapter parameters, covered by HTTP contract fixtures.
             # No guessed sort argument is sent to NguonC.
             async def request():
-                if provider == 'kk':
-                    return await client.listing(page=page, sort_field='modified.time', sort_type='desc')
-                return await client.listing(page=page)
+                # Backfill repair/delta must observe a fresh head, not the API-serving
+                # client's 30-second listing cache. Keep detail/artwork caches intact.
+                if hasattr(client,'cache'):
+                    path='/v1/api/danh-sach' if provider=='kk' else '/api/films/phim-moi-cap-nhat'
+                    for cache_key in list(client.cache):
+                        if cache_key[0]==path:client.cache.pop(cache_key,None)
+                result = (await client.listing(page=page, sort_field='modified.time', sort_type='desc')
+                          if provider=='kk' else await client.listing(page=page))
+                pages=result.pagination.totalPages
+                if result.pagination.currentPage!=page or pages is None or pages<0:
+                    raise ValueError('Source pagination contract changed; checkpoint retained')
+                if not result.items and pages!=0:
+                    raise ValueError('Unexpected empty source page; checkpoint retained')
+                if pages==0:
+                    with factory() as db:
+                        if db.scalar(select(SourceItem.slug).where(SourceItem.provider==provider).limit(1)):
+                            raise ValueError('Empty feed cannot erase an existing source; checkpoint retained')
+                return result
             listing = await guard.call(client, request)
             pages = listing.pagination.totalPages
-            if listing.pagination.currentPage != page or pages is None or pages < 0:
-                raise ValueError('Source pagination contract changed; checkpoint retained')
-            if not listing.items and pages != 0:
-                raise ValueError('Unexpected empty source page; checkpoint retained')
             ordered, last, dates = check_order(listing.items, timestamp(job.get('previous_modified')))
             job['ordered'] = bool(job['ordered'] and ordered)
             job['previous_modified'] = last.isoformat() if last else None
+            total_items=listing.pagination.totalItems
+            if job.get('source_total_at_start') is None:
+                job['source_total_at_start']=total_items
+            elif total_items is not None and total_items!=job['source_total_at_start']:
+                job['pagination_drift']=True
             job['total_pages'] = pages
             job['next_page'] = page+1
             job['pages_this_run'] += 1
@@ -148,7 +164,7 @@ async def ingest_provider(client, factory, provider, *, full=False, due_only=Fal
             if job['phase'] in ('patch','delta') and (boundary or end):
                 hide_before = None
                 if job['phase']=='patch':
-                    if job['ordered'] and job.get('ordering_verified') and pages:
+                    if job['ordered'] and job.get('ordering_verified') and pages and not job.get('pagination_drift'):
                         hide_before = timestamp(job['crawl_started_at'])
                     job.update(backfill_done=True,last_full_at=utc(clock()).isoformat())
                 job['watermark'] = job.get('patch_started_at') if job['phase']=='patch' else job['run_started_at']

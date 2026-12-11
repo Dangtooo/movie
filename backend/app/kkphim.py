@@ -13,7 +13,7 @@ class RedactApiKeys(logging.Filter):
     def filter(self, record):
         message=record.getMessage()
         if 'api_key=' in message:
-            record.msg=re.sub(r'([?&]api_key=)[^&\\s\\x22\\x27]+',r'\\1[REDACTED]',message)
+            record.msg=re.sub(r'([?&]api_key=)[^&\s\x22\x27]+',lambda match:match.group(1)+'[REDACTED]',message)
             record.args=()
         return True
 
@@ -220,7 +220,7 @@ class KKPhimClient:
             except (httpx.HTTPError, ValueError) as exc:
                 error = UpstreamError("Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.",
                                       response.status_code if response is not None and response.status_code >= 400 else 503)
-            if self.source_guard:
+            if self.source_guard and (error or not getattr(self,'_guard_operation_depth',0)):
                 await asyncio.to_thread(self.source_guard.after,error)
             if error:
                 # Ingest uses one physical attempt. Interactive legacy adapters keep

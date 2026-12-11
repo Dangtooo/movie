@@ -63,7 +63,7 @@ class CatalogStore(CheckpointMixin):
             active=db.scalar(select(CatalogState).where(CatalogState.key=="active").with_for_update())
             if not active:return
             row=db.get(CatalogEntry,(active.generation,"nc",source_slug))
-            if not row or not row.payload.get("_index_partial"):return
+            if not row or not row.payload.get("_index_partial") or row.payload.get("_tmdb_canonical"):return
             card=MovieCard(**detail.model_dump()).model_copy(update={"slug":row.public_slug})
             private={k:v for k,v in row.payload.items() if k.startswith("_")}
             classified=bool(card.type and card.category and card.country)

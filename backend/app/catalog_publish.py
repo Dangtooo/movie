@@ -6,7 +6,7 @@ upsert bounded batches into the same generation. Unmatched entries remain aliase
 from copy import deepcopy
 from itertools import islice
 import uuid
-from sqlalchemy import select, func, case, and_, or_, tuple_, update
+from sqlalchemy import select, func, case, and_, or_, tuple_, update, exists
 from .db import SourceItem, TmdbItem, CatalogEntry, CatalogState, insert_for, now
 from .catalog import CatalogStore
 from .catalog_sync import entry
@@ -19,11 +19,22 @@ def readiness(factory):
     with factory() as db:
         pending = db.scalar(select(func.count()).select_from(SourceItem).where(SourceItem.present.is_(True),SourceItem.tmdb_status=='pending'))
         total = db.scalar(select(func.count()).select_from(SourceItem))
-        matched = db.scalar(select(func.count()).select_from(SourceItem).where(SourceItem.present.is_(True),SourceItem.tmdb_status=='matched'))
+        linked=exists(select(TmdbItem.tmdb_id).where(TmdbItem.media_type==SourceItem.tmdb_ref_type,
+            TmdbItem.tmdb_id==SourceItem.tmdb_ref_id,TmdbItem.season==SourceItem.tmdb_ref_season))
+        matched = db.scalar(select(func.count()).select_from(SourceItem).where(SourceItem.present.is_(True),SourceItem.tmdb_status=='matched',linked))
+        missing=db.scalar(select(func.count()).select_from(SourceItem).where(SourceItem.present.is_(True),SourceItem.tmdb_status=='matched',~linked))
+        pending+=missing
+        groups=select(SourceItem.tmdb_ref_type,SourceItem.tmdb_ref_id,SourceItem.tmdb_ref_season).where(
+            SourceItem.present.is_(True),SourceItem.tmdb_status=='matched',linked).group_by(
+            SourceItem.tmdb_ref_type,SourceItem.tmdb_ref_id,SourceItem.tmdb_ref_season).subquery()
+        canonical_movies=db.scalar(select(func.count()).select_from(groups))
+        active=db.get(CatalogState,'active')
+        current_movies=active.stats.get('total') if active else 0
         seed = db.get(CatalogState,'staged_seed')
         inherited = bool(seed and seed.stats.get('legacy_complete'))
     covered = inherited or all(checkpoint(factory,p).get('backfill_done') for p in ('kk','nc'))
-    return {'tmdbPending':pending,'stagedItems':total,'tmdbMatchedSources':matched,'coverageReady':bool(covered),
+    return {'tmdbPending':pending,'tmdbMissingMetadata':missing,'stagedItems':total,'tmdbMatchedSources':matched,
+            'currentMovies':current_movies,'canonicalMovies':canonical_movies,'coverageReady':bool(covered),
             'canPublish':bool(total and matched and covered and pending==0)}
 
 
@@ -84,12 +95,14 @@ def stats_for_rows(factory,generation):
                 for tag in payload.get(field,[]):
                     if len(target)<1000 or tag['slug'] in target:
                         target[tag['slug']]=tag
+        duplicates=db.scalar(select(func.count()).select_from(CatalogEntry).where(CatalogEntry.generation==generation,
+            CatalogEntry.payload['_import_status'].as_string()=='duplicate'))
         statuses=dict(db.execute(select(SourceItem.tmdb_status,func.count()).where(SourceItem.present.is_(True)).group_by(SourceItem.tmdb_status)).all())
-    return {**dedup_counts(factory),'total':sum(counts.values()),'added':counts.get('nc',0),
+    return {**dedup_counts(factory),'duplicates':duplicates,'total':sum(counts.values()),'added':counts.get('nc',0),
             'catalogMode':'tmdb','tmdbPending':statuses.get('pending',0),'tmdbUnmatched':statuses.get('unmatched',0),
             'tmdbAmbiguous':statuses.get('ambiguous',0),'metadataOnly':True,'detailPolicy':'on-demand',
             'complete':all(checkpoint(factory,p).get('backfill_done') and checkpoint(factory,p).get('phase')=='idle'
-                           and not checkpoint(factory,p).get('order_error') for p in ('kk','nc')),
+                           and not checkpoint(factory,p).get('order_error') and not checkpoint(factory,p).get('pagination_drift') for p in ('kk','nc')),
             'pendingPages':sum(checkpoint(factory,p).get('phase') in ('backfill','patch','delta') for p in ('kk','nc')),
             'categories':list(categories.values()),'countries':list(countries.values()),'unclassified':0}
 
@@ -108,11 +121,24 @@ def publish(factory, *, activate=False):
     if initial:
         # CatalogStore.publish consumes the iterator in fixed-size batches, not a list.
         previous_generation=active['generation'] if active else generation
+        initial_stats={**dedup_counts(factory),'total':0,'added':0,'duplicates':0,'catalogMode':'tmdb',
+                       'complete':False,'metadataOnly':True,'categories':[],'countries':[]}
+        categories,countries={},{}
         def entries():
             for item in row_stream(factory,previous_generation,all_rows=True):
                 item['generation']=generation
+                if item['included']:
+                    initial_stats['total']+=1
+                    initial_stats['added']+=int(item['provider']=='nc')
+                    for field,target in [('category',categories),('country',countries)]:
+                        for tag in item['payload'].get(field,[]):
+                            if len(target)<1000 or tag['slug'] in target:target[tag['slug']]=tag
+                elif item['payload'].get('_import_status')=='duplicate':
+                    initial_stats['duplicates']+=1
                 yield item
-        store.publish(entries(),{'total':0,'added':0,'catalogMode':'tmdb','complete':False},generation)
+            initial_stats['categories']=list(categories.values())
+            initial_stats['countries']=list(countries.values())
+        store.publish(entries(),initial_stats,generation)
         with factory() as db, db.begin():
             db.execute(update(SourceItem).values(dirty=False))
     else:

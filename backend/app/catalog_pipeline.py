@@ -36,7 +36,7 @@ def pipeline_status(service):
         'pendingPages':sum(j.get('phase') in ('backfill','patch','delta') for j in jobs.values()) if has_jobs else len(old_job.get('pending_pages',[])),
         'updatedAt':active['updated_at'].isoformat() if active else None,
         'catalogMode':stats.get('catalogMode','legacy'),'providers':jobs,'cooldown':cooldown,
-        **counts,'tmdb':tmdb_counts,'tmdbConfigured':bool(settings.tmdb_key),
+        **counts,'sourceDuplicates':counts['duplicates'],'duplicates':stats.get('duplicates',counts['duplicates']),'tmdb':tmdb_counts,'tmdbConfigured':bool(settings.tmdb_key),
         'publication':readiness(factory) if has_jobs else {}}
 
 

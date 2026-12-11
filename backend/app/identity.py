@@ -28,8 +28,12 @@ def sequel(movie):
     # Do not silently merge movie chapters whose season is correctly NULL.
     if kind(movie) != "movie":
         return None
-    match = re.search(r"\b(?:phan|part|chapter)\s*(\d+)\b", fold(movie.name+" "+movie.origin_name))
-    return int(match[1]) if match else 1
+    match = re.search(r"\b(?:phan|part|chapter)\s*(\d+|[ivxlcdm]+)\b", fold(movie.name+" "+movie.origin_name))
+    if not match:return 1
+    if match[1].isdigit():return int(match[1])
+    roman={"i":1,"v":5,"x":10,"l":50,"c":100,"d":500,"m":1000}
+    values=[roman[c] for c in match[1]]
+    return sum(-v if i+1<len(values) and v<values[i+1] else v for i,v in enumerate(values))
 
 
 def normalized_identity(movie):

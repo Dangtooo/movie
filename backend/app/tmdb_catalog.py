@@ -8,7 +8,7 @@ import json
 import logging
 import re
 from datetime import timedelta
-from sqlalchemy import select, or_, update
+from sqlalchemy import select, or_, and_, exists, case, update
 from .config import settings
 from .db import SourceItem, TmdbItem, TmdbLookup, insert_for, now
 from .identity import title_keys, kind, season, sequel, fold, normalize_title
@@ -31,7 +31,7 @@ class RedactTmdbKey(logging.Filter):
 class TmdbClient(KKPhimClient):
     def __init__(self, key, transport=None):
         super().__init__('https://api.themoviedb.org/3', transport)
-        self.http.params = {'api_key':key, 'language':'vi-VN'}
+        self.http.params = {'api_key':key.strip(), 'language':'vi-VN'}
         self.rate_interval = 0 if transport is not None else settings.tmdb_rate_seconds
         logger = logging.getLogger('httpx')
         if not any(isinstance(f,RedactTmdbKey) for f in logger.filters):
@@ -43,7 +43,10 @@ async def cached_lookup(client, factory, path, params=None, config=settings):
     digest = hashlib.sha256(json.dumps([path,params or {}],sort_keys=True).encode()).hexdigest()
     with factory() as db:
         row = db.get(TmdbLookup,digest)
-        if row and utc(row.updated_at) > now()-timedelta(days=config.tmdb_cache_days):
+        ttl=timedelta(days=min(config.tmdb_cache_days,1) if path.startswith(('/search/','/find/')) else config.tmdb_cache_days)
+        if row and (not row.payload or row.payload.get('results')==[]):
+            ttl=min(ttl,timedelta(hours=6))
+        if row and utc(row.updated_at) > now()-ttl:
             return row.payload
     try:
         result = await client.get(path, params, detail=True)
@@ -53,6 +56,14 @@ async def cached_lookup(client, factory, path, params=None, config=settings):
         result = {}
     if isinstance(result,dict):
         result.pop('episodes',None)  # TMDB episode inventories are not an index either.
+        if result.get('id'):
+            keep={'id','title','name','original_title','original_name','release_date','first_air_date','air_date',
+                  'poster_path','backdrop_path','overview','genres','production_countries','runtime','episode_run_time',
+                  'external_ids','imdb_id','credits','videos','season_number','vote_average','vote_count'}
+            result={k:v for k,v in result.items() if k in keep}
+        if 'videos' in result:
+            result['videos']={'results':[v for v in result['videos'].get('results',[])
+                if v.get('site')=='YouTube' and v.get('type')=='Trailer'][:10]}
         if 'results' in result:result['results']=result['results'][:20]
         if 'credits' in result:
             result['credits']={'cast':result['credits'].get('cast',[])[:20],
@@ -196,11 +207,14 @@ async def resolve_tmdb(factory, *, client=None, limit=None, retry=False, config=
     total = 0
     try:
         with factory() as db:
-            where = SourceItem.tmdb_status=='pending'
+            linked=exists(select(TmdbItem.tmdb_id).where(TmdbItem.media_type==SourceItem.tmdb_ref_type,
+                TmdbItem.tmdb_id==SourceItem.tmdb_ref_id,TmdbItem.season==SourceItem.tmdb_ref_season))
+            where = or_(SourceItem.tmdb_status=='pending',and_(SourceItem.tmdb_status=='matched',~linked))
             if retry:
                 where = or_(where,SourceItem.tmdb_checked_at < now()-timedelta(days=config.tmdb_retry_days))
             rows = db.execute(select(SourceItem.provider,SourceItem.slug,SourceItem.payload).where(where,SourceItem.present.is_(True))
-                              .order_by(SourceItem.provider,SourceItem.slug).limit(max(0,min(limit if limit is not None else config.tmdb_resolve_limit,5000)))).all()
+                              .order_by(case((SourceItem.tmdb_status=='pending',0),else_=1),SourceItem.tmdb_checked_at.asc().nulls_first(),
+                                        SourceItem.provider,SourceItem.slug).limit(max(0,min(limit if limit is not None else config.tmdb_resolve_limit,5000)))).all()
         for provider,slug,payload in rows:
             card = MovieCard(**payload)
             data,status,method = await resolve_one(card,client,factory,config)

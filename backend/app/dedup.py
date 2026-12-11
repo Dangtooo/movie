@@ -8,11 +8,15 @@ from .config import settings
 
 
 def compatible_sql(kk, nc):
+    # Match keys use valid tt-digits only, but compatible() also rejects conflicting
+    # non-empty raw identifiers. Keep that distinction for malformed upstream IDs.
+    kk_imdb=func.coalesce(kk.c.payload['imdb_id'].as_string(),'')
+    nc_imdb=func.coalesce(nc.c.payload['imdb_id'].as_string(),'')
     strong = or_(and_(nc.c.tmdb_id!='', kk.c.tmdb_id==nc.c.tmdb_id),
-                 and_(nc.c.imdb_id!='', kk.c.imdb_id==nc.c.imdb_id))
+                 and_(nc_imdb!='', kk_imdb==nc_imdb))
     return and_(or_(kk.c.kind=='', nc.c.kind=='', kk.c.kind==nc.c.kind),
         or_(kk.c.tmdb_id=='',nc.c.tmdb_id=='',kk.c.tmdb_id==nc.c.tmdb_id),
-        or_(kk.c.imdb_id=='',nc.c.imdb_id=='',kk.c.imdb_id==nc.c.imdb_id),
+        or_(kk_imdb=='',nc_imdb=='',kk_imdb==nc_imdb),
         kk.c.season.is_not_distinct_from(nc.c.season),
         or_(kk.c.kind!='movie',nc.c.kind!='movie',strong,kk.c.sequel.is_not_distinct_from(nc.c.sequel)))
 

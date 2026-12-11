@@ -54,10 +54,15 @@ export async function catalogStatus(db: Database) {
     if(kind==='ingest')providers[provider]=row.stats;
     else cooldown[provider]={...row.stats,active:!!row.stats.cooldown_until&&Date.parse(row.stats.cooldown_until)>Date.now()};
   }
-  const staged=Object.keys(providers).length>0;
+  const staged=Object.keys(providers).length>0 || !!(await state(db,'staged_seed'));
+  const tmdb:Row={};
+  if(staged){
+    for(const row of await db.query('SELECT tmdb_status,count(*) AS count FROM source_items WHERE present=true GROUP BY tmdb_status'))
+      tmdb[row.tmdb_status]=Number(row.count);
+  }
   return { ...job,catalogMode:active?.stats.catalogMode??'legacy',providers,cooldown,
     sources:active?.stats.sources??{},duplicates:active?.stats.duplicates??0,ambiguous:active?.stats.ambiguous??0,
-    tmdb:{pending:active?.stats.tmdbPending??0,unmatched:active?.stats.tmdbUnmatched??0,ambiguous:active?.stats.tmdbAmbiguous??0},
+    tmdb:staged?tmdb:{pending:active?.stats.tmdbPending??0,unmatched:active?.stats.tmdbUnmatched??0,ambiguous:active?.stats.tmdbAmbiguous??0},
     syncing:live.syncing ?? false,phase:live.phase ?? job.phase ?? 'idle',
     completed:live.completed ?? (job.nc_next ? job.nc_next-1 : 0),
     total:live.total ?? job.nc_pages ?? job.primary_pages ?? 0,error:live.error ?? null,ready:!!active,
