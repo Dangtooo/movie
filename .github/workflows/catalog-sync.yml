@@ -36,5 +36,5 @@ jobs:
           fi
       - run: python -m pip install -r requirements.txt
       - run: python -m alembic upgrade head
-      - name: Resume original durable importer
+      - name: Refresh homepage and resume lightweight two-source index
         run: python -m scripts.sync_edge --attempts 3

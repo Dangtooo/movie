@@ -8,7 +8,7 @@
 - Worker **cinevo** phục vụ assets và `/api/*` cùng domain. Giữ JSON API, cookie `cinevo_session`, PBKDF2-SHA256 600.000 vòng, thư viện riêng từng tài khoản, event_version và ID phim/server/tập.
 - Worker Python **cinevo-sources** là service **nội bộ**, không có workers.dev/preview URL. Nó dùng nguyên các adapter/normalizer KKPhim, NguonC, TMDB và validator Python cũ. Script prepare chỉ copy các module cần thiết, không bundle psycopg/SQLAlchemy/Uvicorn.
 - **Supabase chỉ là PostgreSQL**; không dùng Supabase Auth, anon key hay service_role key trong frontend. Hyperdrive giữ thông tin kết nối DB.
-- Import hàng nghìn trang không chạy vòng lặp vô hạn trong request Workers. CLI/GitHub Actions gọi **nguyên importer cũ**, cùng checkpoint/khóa PG/ưu tiên KKPhim/nhận diện mùa. Heartbeat DB cập nhật trạng thái và hết hiệu lực sau 90 giây nếu job chết.
+- Import hàng nghìn trang không chạy vòng lặp vô hạn trong request Workers. CLI/GitHub Actions chạy **index listing hai nguồn** và làm mới gợi ý; giữ khóa PG/ưu tiên KKPhim/nhận diện mùa, checkpoint `index` riêng và bảo toàn checkpoint/alias cũ. Heartbeat DB cập nhật trạng thái và hết hiệu lực sau 90 giây nếu job chết.
 - Backend Python/local Docker cũ vẫn dùng được. Những file Compose/Caddy không liên quan cách deploy này.
 
 > **Không hứa toàn bộ miễn phí:** cấu hình hiện tại không yêu cầu CPU override Paid, nhưng Free chỉ có **10 ms CPU/request**. Giữ mật khẩu 600.000 vòng có thể vượt hạn mức; chưa có đo đạc Free production. Deploy thành công không chứng minh API chạy ổn. Không có thao tác tự mua/nâng gói trong source. Supabase Free có hạn dung lượng; catalog/cache lớn có thể vượt hạn mức. GitHub Actions cũng có quota tùy tài khoản/repository.
@@ -152,7 +152,7 @@ Không tự import/chuyển tài khoản, lịch sử, catalog ở máy local sa
 4. Actions → **Cinevo catalog refresh** → Run workflow để khởi tạo/tiếp tục.
 5. Workflow chạy trên default branch, lịch `17 */6 * * *` UTC; không nhận secret từ pull request. GitHub có thể chạy trễ lịch/giới hạn quota, không bảo đảm đúng từng phút.
 
-Workflow gọi lại importer gốc với cùng checkpoint và advisory lock. Job khác đang import thì không tạo lượt trùng. Timeout 330 phút dừng tiến trình nhưng các batch đã commit vẫn còn; lượt sau tiếp tục. Nếu private repo hết Actions minutes, cần điều chỉnh lịch/quota hoặc tự chạy CLI theo lịch; không có daemon bí mật chạy trong Workers.
+Workflow tiếp tục index listing từ checkpoint `index`, với cùng advisory lock; đồng thời lưu snapshot trang chủ. Không tải trước toàn bộ tập của mọi phim. Job khác đang import thì không tạo lượt trùng. Timeout 330 phút dừng tiến trình nhưng các batch đã commit vẫn còn; lượt sau tiếp tục. Nếu private repo hết Actions minutes, cần điều chỉnh lịch/quota hoặc tự chạy CLI theo lịch; không có daemon bí mật chạy trong Workers.
 
 Sau khi xong terminal:
 

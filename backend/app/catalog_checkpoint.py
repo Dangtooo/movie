@@ -14,8 +14,8 @@ class CheckpointMixin:
             return {'generation': row.generation, **row.stats} if row else None
 
     @staticmethod
-    def _save_job(db, generation, job):
-        values = dict(key='sync', generation=generation, updated_at=now(), stats=deepcopy(job))
+    def _save_job(db, generation, job, key='sync'):
+        values = dict(key=key, generation=generation, updated_at=now(), stats=deepcopy(job))
         stmt = insert_for(db, CatalogState).values(**values)
         db.execute(stmt.on_conflict_do_update(index_elements=['key'], set_={k:v for k,v in values.items() if k!='key'}))
 
@@ -60,10 +60,10 @@ class CheckpointMixin:
             return [{column.name:getattr(row,column.name) for column in CatalogEntry.__table__.columns}
                     for row in db.scalars(query).all()]
 
-    def apply_batch(self, generation, entries, job):
+    def apply_batch(self, generation, entries, job, checkpoint_key='sync'):
         """Rows, actual counts, and the resume cursor commit together, never independently."""
         with self.factory() as db, db.begin():
-            active = db.get(CatalogState, 'active')
+            active = db.scalar(select(CatalogState).where(CatalogState.key=='active').with_for_update())
             if not active or active.generation != generation:
                 raise RuntimeError('Import generation is not active')
             stats = deepcopy(active.stats)
@@ -75,32 +75,37 @@ class CheckpointMixin:
                 old_status = previous.payload.get('_import_status') if previous else None
                 stats['total'] += int(values['included']) - int(old_included)
                 stats['added'] += int(values['included']) - int(old_included)
+                if stats.get('metadataOnly'):
+                    old_partial=bool(previous and previous.included and (previous.payload.get('_index_partial') or previous.payload.get('_index_unclassified')))
+                    new_partial=bool(values['included'] and (values['payload'].get('_index_partial') or values['payload'].get('_index_unclassified')))
+                    stats['unclassified']=max(0,stats.get('unclassified',0)+int(new_partial)-int(old_partial))
                 for field,label in [('duplicates','duplicate'),('unavailable','unavailable')]:
                     stats[field] = stats.get(field,0) + int(values['payload'].get('_import_status')==label) - int(old_status==label)
                 stmt = insert_for(db, CatalogEntry).values(**values)
                 db.execute(stmt.on_conflict_do_update(index_elements=['generation','provider','source_slug'],
                             set_={k:v for k,v in values.items() if k not in ('generation','provider','source_slug')}))
                 if values['included']:
-                    for tag in values['payload']['category']:
+                    for tag in values['payload'].get('category',[]):
                         categories.setdefault(tag['slug'],tag)
-                    for tag in values['payload']['country']:
+                    for tag in values['payload'].get('country',[]):
                         countries.setdefault(tag['slug'],tag)
             stats.update(categories=list(categories.values()),countries=list(countries.values()),complete=False,
                          processedPages=job.get('nc_next',1)-1,pendingPages=len(job.get('pending_pages',[])))
             active.stats = stats
             # updated_at is the last successful import batch; unfinished jobs take precedence over age.
             active.updated_at = now()
-            self._save_job(db,generation,job)
+            self._save_job(db,generation,job,key=checkpoint_key)
             return stats
 
-    def finish_job(self, generation, job):
+    def finish_job(self, generation, job, checkpoint_key='sync', cleanup_cache=True):
         with self.factory() as db, db.begin():
-            active = db.get(CatalogState,'active')
+            active = db.scalar(select(CatalogState).where(CatalogState.key=='active').with_for_update())
             if not active or active.generation!=generation:
                 raise RuntimeError('Import generation is not active')
             stats = {**active.stats,'complete':True,'pendingPages':0}
             active.stats,active.updated_at = stats,now()
-            self._save_job(db,generation,{**job,'done':True,'phase':'complete'})
-            db.execute(delete(CatalogCache).where(CatalogCache.generation!=generation,
-                                                  CatalogCache.updated_at<now()-timedelta(days=2)))
+            self._save_job(db,generation,{**job,'done':True,'phase':'complete'},key=checkpoint_key)
+            if cleanup_cache:
+                db.execute(delete(CatalogCache).where(CatalogCache.generation!=generation,
+                                                      CatalogCache.updated_at<now()-timedelta(days=2)))
             return stats

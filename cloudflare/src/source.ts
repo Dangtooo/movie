@@ -1,5 +1,6 @@
 import { ApiError, type Env, type Row } from './types';
 import type { Database } from './db';
+import { compactCard } from './cards';
 
 export async function source(env: Env, body: Row): Promise<any> {
   const response = await env.SOURCES.fetch('https://sources.internal/internal', {
@@ -17,14 +18,32 @@ export async function state(db: Database, key = 'active'): Promise<Row | undefin
   return (await db.query('SELECT generation, updated_at, stats FROM catalog_state WHERE key=$1', [key]))[0];
 }
 export async function lookup(db: Database, slug: string) {
-  return (await db.query(`SELECT provider, source_slug FROM catalog_entries
+  return (await db.query(`SELECT provider, source_slug, generation, payload FROM catalog_entries
     WHERE generation=(SELECT generation FROM catalog_state WHERE key='active') AND public_slug=$1 LIMIT 1`, [slug]))[0];
 }
-export async function detail(env: Env, db: Database, slug: string) {
+export async function detail(env: Env, db: Database, slug: string, refresh=false) {
   const location = await lookup(db, slug);
   const active = location?.provider === 'nc' || !location ? await state(db) : undefined;
-  const result = await source(env, { operation: 'detail', slug: location?.source_slug ?? slug,
+  const result = await source(env, { operation: 'detail', refresh, slug: location?.source_slug ?? slug,
     provider: location?.provider ?? '', categories: active?.stats.categories ?? [], countries: active?.stats.countries ?? [] });
+  if (location?.provider==='nc' && location.payload?._index_partial) {
+    try {
+      const folded=await source(env,{operation:'fold',params:{keyword:result.name+' '+result.origin_name}});
+      await db.transaction(async () => {
+        // Same lock order as the indexer: active state first, then its catalog row.
+        const active=(await db.query("SELECT generation FROM catalog_state WHERE key='active' FOR UPDATE"))[0];
+        if(active?.generation!==location.generation)return;
+        const rows=await db.query(`UPDATE catalog_entries SET payload=$1,movie_type=$2,year=$3,
+          categories=$4,countries=$5,search_text=$6 WHERE generation=$7 AND provider='nc' AND source_slug=$8
+          AND (payload->>'_index_partial')='true' RETURNING included`,
+          [{...compactCard({...result,slug}),...Object.fromEntries(Object.entries(location.payload).filter(([k])=>k.startsWith('_'))),_index_partial:false,_index_unclassified:!(result.type&&result.category?.length&&result.country?.length)},
+           result.type,result.year,'|'+result.category.map((t:Row)=>t.slug).join('|')+'|',
+           '|'+result.country.map((t:Row)=>t.slug).join('|')+'|',folded.value,location.generation,location.source_slug]);
+        if(rows[0]?.included&&result.type&&result.category?.length&&result.country?.length)await db.query(`UPDATE catalog_state SET stats=jsonb_set(stats::jsonb,'{unclassified}',
+          to_jsonb(greatest(0,coalesce((stats->>'unclassified')::int,0)-1)))::json WHERE key='active' AND generation=$1`,[location.generation]);
+      });
+    } catch { console.warn('Catalog metadata enrichment deferred'); }
+  }
   return { ...result, slug }; // Keep the stable public ID used by favorites and resume.
 }
 export function movieJson(movie: Row) {

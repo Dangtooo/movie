@@ -242,7 +242,12 @@ async def sync_once(service):
             if not acquired:return None
         service.sync_status.update(syncing=True,error=None)
         service.primary.rate_interval=service.secondary.rate_interval=.16
-        try:return await build(service.primary,service.secondary,service.store,service.sync_status)
+        try:
+            from .catalog_index import build_index
+            from .recommendations import refresh_home
+            try:await refresh_home(service.primary,service.store)
+            except Exception:log.warning('Homepage snapshot deferred; previous recommendations retained')
+            return await build_index(service.primary,service.secondary,service.store,service.sync_status)
         finally:
             service.primary.rate_interval=service.secondary.rate_interval=0
             service.sync_status['syncing']=False
@@ -253,7 +258,8 @@ async def sync_once(service):
 async def background_sync(service,interval):
     while True:
         state=await asyncio.to_thread(service.store.state)
-        checkpoint=await asyncio.to_thread(service.store.checkpoint)
+        from .catalog_index import index_checkpoint
+        checkpoint=await asyncio.to_thread(index_checkpoint,service.store) or await asyncio.to_thread(service.store.checkpoint)
         unfinished=bool(checkpoint and not checkpoint.get('done'))
         updated=state['updated_at'] if state else None
         if updated and updated.tzinfo is None:updated=updated.replace(tzinfo=timezone.utc)

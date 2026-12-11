@@ -25,10 +25,11 @@ let native = '';
 beforeEach(() => {
   api.mockClear(); mocks.instances.length = 0; native = '';Hls.isSupported.mockReturnValue(true);
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(() => native);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
 });
-afterEach(() => { cleanup(); vi.useRealTimers();vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllMocks(); });
 async function mount(overrides={}) {
   let result;
   await act(async () => { result = render(<Player movie={movie} server={server} episode={episode} {...overrides}/>); });
@@ -137,6 +138,90 @@ describe('player lifecycle and persistence', () => {
     fireEvent.keyDown(document.body, { key: 'm' }); expect(video.muted).toBe(true);
     fireEvent.change(screen.getByRole('combobox', { name: 'Tốc độ' }), { target: { value: '1.5' } });
     expect(video.playbackRate).toBe(1.5);
+  });
+  it('does not rewind to the initial resume when WebKit sends metadata again',async()=>{
+    const {container}=await mount({progress:{position:42}});
+    const video=container.querySelector('video');Object.defineProperty(video,'duration',{value:1000,configurable:true});
+    fireEvent.loadedMetadata(video);expect(video.currentTime).toBe(42);
+    video.currentTime=650;fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(650);expect(mocks.instances).toHaveLength(1);
+  });
+  it('keeps a finite back buffer on desktop MSE too',async()=>{
+    await mount();expect(mocks.instances[0].config.backBufferLength).toBe(60);
+    expect(mocks.instances[0].config.maxMaxBufferLength).toBe(60);
+  });
+  it('prefers prepared native HLS on iPhone even when MSE reports support',async()=>{
+    vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+    native='maybe';vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,url:episode.link_m3u8,text:async()=>'#EXTM3U\n#EXTINF:1200,\nfilm.ts\n#EXT-X-ENDLIST'}));
+    const {container}=await mount();const video=container.querySelector('video');
+    expect(mocks.instances).toHaveLength(0);expect(video.src).toBe(episode.link_m3u8);
+    expect(video.disableRemotePlayback).toBe(false);
+  });
+  it('keeps filtering through MSE when native playlist preparation fails',async()=>{
+    vi.spyOn(navigator,'userAgent','get').mockReturnValue('iPhone');native='maybe';
+    vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('unavailable')));
+    const {container}=await mount();
+    expect(mocks.instances).toHaveLength(1);expect(mocks.instances[0].config.pLoader).toBeTruthy();
+    expect(container.querySelector('video').getAttribute('src')).toBeNull();
+  });
+  it('never automatically assigns unfiltered native HLS after preparation fails',async()=>{
+    vi.spyOn(navigator,'userAgent','get').mockReturnValue('iPhone');native='maybe';Hls.isSupported.mockReturnValue(false);
+    vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('unavailable')));
+    const {container}=await mount();
+    expect(container.querySelector('video').getAttribute('src')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('playlist sạch');
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Phát nguồn gốc (chưa lọc quảng cáo)'})));
+    expect(container.querySelector('video').getAttribute('src')).toBe(episode.link_m3u8);
+  });
+  it('tracks repeated WebKit fullscreen cycles without destroying or replacing media',async()=>{
+    const {container}=await mount();const video=container.querySelector('video');
+    video.webkitEnterFullscreen=vi.fn();video.webkitExitFullscreen=vi.fn();
+    for(let i=0;i<4;i++){
+      fireEvent(video,new Event('webkitbeginfullscreen'));
+      expect(screen.getByRole('button',{name:'Thoát toàn màn hình'})).toBeTruthy();
+      fireEvent.click(screen.getByRole('button',{name:'Thoát toàn màn hình'}));expect(video.webkitExitFullscreen).toHaveBeenCalledTimes(i+1);
+      fireEvent(video,new Event('webkitendfullscreen'));
+      expect(screen.getByRole('button',{name:'Toàn màn hình'})).toBeTruthy();
+    }
+    expect(mocks.instances).toHaveLength(1);expect(mocks.instances[0].destroy).not.toHaveBeenCalled();
+  });
+  it('recovers an actual media interruption at the current position, not the old resume',async()=>{
+    const {container}=await mount({progress:{position:20}});
+    const video=container.querySelector('video');Object.defineProperty(video,'duration',{value:1000,configurable:true});
+    fireEvent.loadedMetadata(video);video.currentTime=650;fireEvent.timeUpdate(video);
+    await act(async()=>mocks.instances[0].handlers.error(null,{fatal:true,type:'network'}));
+    expect(mocks.instances).toHaveLength(2);video.currentTime=0;fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(650);
+  });
+  it('does not periodically rebuild a healthy stream after ten minutes',async()=>{
+    vi.useFakeTimers();
+    const {container}=await mount();const video=container.querySelector('video');
+    Object.defineProperty(video,'duration',{value:1800,configurable:true});Object.defineProperty(video,'paused',{value:false,configurable:true});
+    fireEvent.loadedMetadata(video);
+    for(let seconds=0;seconds<900;seconds+=5){
+      video.currentTime=seconds;fireEvent.timeUpdate(video);
+      await act(async()=>vi.advanceTimersByTime(5000));
+    }
+    expect(mocks.instances).toHaveLength(1);expect(mocks.instances[0].destroy).not.toHaveBeenCalled();
+    expect(video.currentTime).toBe(895);
+  });
+  it('opens a real embed ahead of a movie trailer when HLS is absent',async()=>{
+    const {container}=await mount({movie:{...movie,trailer_url:'https://youtu.be/abcdefghijk'},episode:{...episode,link_m3u8:''}});
+    expect(container.querySelector('iframe')?.getAttribute('src')).toBe(episode.link_embed);
+    expect(container.textContent).toContain('Nguồn nhúng');
+  });
+  it('offers original iOS HLS only after an explicit choice, preserving the saved source position',async()=>{
+    vi.spyOn(navigator,'userAgent','get').mockReturnValue('iPhone');
+    native='maybe';Hls.isSupported.mockReturnValue(false);
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,url:episode.link_m3u8,text:async()=>'#EXTM3U\n#EXTINF:1200,\nfilm.ts\n#EXT-X-ENDLIST'}));
+    const {container}=await mount({progress:{position:42}});
+    const video=container.querySelector('video');
+    fireEvent.error(video);
+    expect(screen.getByRole('button',{name:'Phát nguồn gốc (chưa lọc quảng cáo)'})).toBeTruthy();
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Phát nguồn gốc (chưa lọc quảng cáo)'})));
+    expect(container.textContent).toContain('theo lựa chọn của bạn');
+    Object.defineProperty(video,'duration',{value:1200,configurable:true});fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(42);
   });
   it('does not restore a saved position outside the current duration', async () => {
     const { container } = await mount({ progress: { position: 999, completed: false } });

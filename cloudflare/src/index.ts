@@ -50,7 +50,7 @@ app.post('/api/auth/logout',async c => {
   c.header('Set-Cookie','viewer=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',{ append:true });
   return c.json({ user:null });
 });
-const protectedPaths = ['/api/viewer','/api/catalogs','/api/catalog-status','/api/featured','/api/discovery',
+const protectedPaths = ['/api/viewer','/api/catalogs','/api/catalog-status','/api/featured','/api/discovery','/api/recommendations',
   '/api/movies','/api/movies/*','/api/favorites','/api/favorites/*','/api/library/*','/api/progress/*','/api/continue'];
 for (const path of protectedPaths) app.use(path,async (c,next) => {
   const privateData = /^\/api\/(viewer|favorites|library|progress|continue)(\/|$)/.test(c.req.path);
@@ -60,6 +60,10 @@ app.get('/api/viewer',c => c.json({ guest:false }));
 app.get('/api/catalogs',async c => c.json(await catalogs(c.env,c.get('db'))));
 app.get('/api/catalog-status',async c => c.json(await catalogStatus(c.get('db'))));
 app.get('/api/featured',async c => c.json(await source(c.env,{ operation:'listing' })));
+app.get('/api/recommendations',async c => {
+  const snapshot=await c.get('db').query("SELECT stats FROM catalog_state WHERE key='home'");
+  return c.json(snapshot[0]?.stats ?? {ready:false,hero:[],featured:[],new_movies:[],new_series:[],animation:[],television:[],recent:[],selection:'editorial',generatedAt:null});
+});
 app.get('/api/discovery',async c => c.json(await source(c.env,{ operation:'discovery' })));
 app.get('/api/movies',async c => c.json(await listing(c.env,c.get('db'),new URL(c.req.url))));
 app.get('/api/movies/:slug/images',async c => {
@@ -67,7 +71,7 @@ app.get('/api/movies/:slug/images',async c => {
   return c.json(location && location.provider !== 'kk' ? { backdrops:[] }
     : await source(c.env,{ operation:'artwork',slug:location?.source_slug ?? id }));
 });
-app.get('/api/movies/:slug',async c => c.json(await detail(c.env,c.get('db'),slug(c.req.param('slug')))));
+app.get('/api/movies/:slug',async c => c.json(await detail(c.env,c.get('db'),slug(c.req.param('slug')),c.req.query('refresh')==='1')));
 app.get('/api/favorites',async c => {
   const rows = await c.get('db').query(`SELECT m.* FROM movies m JOIN favorites f ON f.movie_id=m.id
     WHERE f.profile_id=$1 ORDER BY f.created_at DESC`,[c.get('account')!.profile_id]);

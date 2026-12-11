@@ -119,13 +119,15 @@ def normalize_detail(payload):
         tag.decompose()
     servers = []
     for index, group in enumerate(payload.get("episodes") or []):
+        if not isinstance(group,dict):continue
         name = group.get("server_name") or f"Server {index + 1}"
         # Stable across ordering changes; distinguish duplicate server names as well.
         occurrence = sum(s.server_name == name for s in servers)
         sid = hashlib.sha256(f"{name}:{occurrence}".encode()).hexdigest()[:16]
-        eps = [Episode(slug=e.get("slug") or str(i), name=e.get("name") or e.get("slug") or "Tập",
-                       link_m3u8=safe_url(e.get("link_m3u8")), link_embed=safe_url(e.get("link_embed")))
-               for i, e in enumerate(group.get("server_data") or [])]
+        eps = [Episode(slug=str(e.get("slug") or i), name=str(e.get("name") or e.get("slug") or "Tập"),
+                       link_m3u8=safe_url(("https:" if str(e.get("link_m3u8") or "").startswith("//") else "")+str(e.get("link_m3u8") or "")),
+                       link_embed=safe_url(("https:" if str(e.get("link_embed") or "").startswith("//") else "")+str(e.get("link_embed") or "")))
+               for i, e in enumerate(group.get("server_data") or []) if isinstance(e,dict)]
         servers.append(Server(id=sid, server_name=name, server_data=eps))
     return MovieDetail(**card(raw, base).model_dump(), status=raw.get("status") or "", content=soup.get_text(" ", strip=True),
                        actor=names(raw.get("actor")), director=names(raw.get("director")),
@@ -172,6 +174,8 @@ class KKPhimClient:
                     await asyncio.sleep(0.2)
                     continue
                 break
+            if response.status_code == 403:
+                raise HTTPException(503, "Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.")
             if response.status_code == 429:
                 raise HTTPException(503, "Nguồn phim đang giới hạn yêu cầu. Vui lòng thử lại sau.",
                                     headers={"Retry-After": response.headers.get("Retry-After", "30")})
@@ -240,7 +244,10 @@ class KKPhimClient:
             # Optional artwork must never prevent browsing or playback.
             return MovieArtwork()
 
-    async def detail(self, slug):
+    async def detail(self, slug, refresh=False):
+        if refresh:
+            path="/phim/" + quote(slug, safe="")
+            self.cache={k:v for k,v in self.cache.items() if k[0]!=path}
         raw = await self.get("/phim/" + quote(slug, safe=""), ttl=60, detail=True)
         if not raw.get("movie"):
             raise HTTPException(404, "Không tìm thấy phim.")
