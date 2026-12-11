@@ -1,4 +1,4 @@
-"""Bounded CLI runner for Cloudflare deployments; original importer/checkpoints stay intact."""
+"""One staged cycle for Cloudflare cron; durable provider cooldown replaces busy retries."""
 import asyncio
 import argparse
 import json
@@ -62,7 +62,9 @@ async def run(attempts=3):
                 log.warning("Import deferred (%s), attempt %s/%s", type(exc).__name__, attempt+1, attempts)
                 if attempt + 1 == attempts:
                     raise SystemExit("Import paused. Re-run the same command to resume saved checkpoints.") from None
-                await asyncio.sleep(60)
+                # Source breakers/cursors are durable; never busy-retry a blocked origin.
+                # The next scheduled/manual run resumes without resetting progress.
+                raise SystemExit('Cycle deferred; re-run later after checking catalog-status.') from None
     finally:
         task.cancel()
         with suppress(asyncio.CancelledError):
@@ -77,7 +79,8 @@ async def run(attempts=3):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--attempts", type=int, choices=range(1, 6), default=3)
+    parser.add_argument("--attempts", type=int, choices=range(1, 6), default=3,
+                        help="Compatibility flag; a failed cycle is deferred, never busy-retried.")
     args = parser.parse_args()
     if not os.environ.get("DATABASE_URL"):
         parser.error("Set DATABASE_URL explicitly to the Supabase PostgreSQL URL; refusing to use a local fallback.")

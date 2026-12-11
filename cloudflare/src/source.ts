@@ -24,9 +24,15 @@ export async function lookup(db: Database, slug: string) {
 export async function detail(env: Env, db: Database, slug: string, refresh=false) {
   const location = await lookup(db, slug);
   const active = location?.provider === 'nc' || !location ? await state(db) : undefined;
+  if (location) {
+    const policy=await state(db,'source:'+location.provider);
+    const until=policy?.stats.cooldown_until?Date.parse(policy.stats.cooldown_until):0;
+    if(until>Date.now())throw new ApiError(503,'Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.',
+      {'Retry-After':String(Math.max(1,Math.ceil((until-Date.now())/1000)))});
+  }
   const result = await source(env, { operation: 'detail', refresh, slug: location?.source_slug ?? slug,
     provider: location?.provider ?? '', categories: active?.stats.categories ?? [], countries: active?.stats.countries ?? [] });
-  if (location?.provider==='nc' && location.payload?._index_partial) {
+  if (location?.provider==='nc' && location.payload?._index_partial && !location.payload?._tmdb_canonical) {
     try {
       const folded=await source(env,{operation:'fold',params:{keyword:result.name+' '+result.origin_name}});
       await db.transaction(async () => {
@@ -44,7 +50,13 @@ export async function detail(env: Env, db: Database, slug: string, refresh=false
       });
     } catch { console.warn('Catalog metadata enrichment deferred'); }
   }
-  return { ...result, slug }; // Keep the stable public ID used by favorites and resume.
+  let metadata:Row={};
+  if(location?.payload?._tmdb_canonical){
+    const p=location.payload;
+    metadata=(await db.query('SELECT payload FROM tmdb_items WHERE media_type=$1 AND tmdb_id=$2 AND season=$3',
+      [p.tmdb_type,p.tmdb_id,p.tmdb_type==='tv'?p.tmdb_season:-1]))[0]?.payload??{};
+  }
+  return { ...result,...metadata, slug }; // Episodes/server IDs stay with the provider; public ID never changes.
 }
 export function movieJson(movie: Row) {
   return { slug: movie.slug, name: movie.name, poster_url: movie.poster_url, year: movie.year };

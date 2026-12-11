@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     session_days: int = 14
     tmdb_key: str = ""
+    tmdb_resolve_limit: int = 500
+    tmdb_rate_seconds: float = 0.3
+    tmdb_cache_days: int = 30
+    tmdb_retry_days: int = 7
     @field_validator("database_url", mode="before")
     @classmethod
     def postgres_driver(cls, value):

@@ -5,7 +5,7 @@ from email.utils import parsedate_to_datetime
 from fastapi import HTTPException
 from sqlalchemy import select
 from .config import settings
-from .db import CatalogState, now
+from .db import CatalogState, now, insert_for
 
 
 def utc(value):
@@ -39,13 +39,15 @@ class SourceGuard:
             row = db.get(CatalogState, "source:"+self.provider)
             return dict(row.stats) if row else {}
 
+    def _row(self, db):
+        stmt = insert_for(db,CatalogState).values(key='source:'+self.provider,generation=self.provider,stats={},updated_at=self.clock())
+        db.execute(stmt.on_conflict_do_nothing(index_elements=['key']))
+        return db.scalar(select(CatalogState).where(CatalogState.key=='source:'+self.provider).with_for_update())
+
     def before(self):
         at = utc(self.clock())
         with self.factory() as db, db.begin():
-            row = db.scalar(select(CatalogState).where(CatalogState.key=="source:"+self.provider).with_for_update())
-            if row is None:
-                row = CatalogState(key="source:"+self.provider, generation=self.provider, stats={})
-                db.add(row)
+            row = self._row(db)
             values = dict(row.stats)
             until = utc(values.get("cooldown_until"))
             if until and until > at:
@@ -56,10 +58,7 @@ class SourceGuard:
     def after(self, error=None):
         at = utc(self.clock())
         with self.factory() as db, db.begin():
-            row = db.scalar(select(CatalogState).where(CatalogState.key=="source:"+self.provider).with_for_update())
-            if row is None:
-                row = CatalogState(key="source:"+self.provider, generation=self.provider, stats={})
-                db.add(row)
+            row = self._row(db)
             values = dict(row.stats)
             if error is None:
                 values["consecutive_errors"] = 0
@@ -77,12 +76,18 @@ class SourceGuard:
         if hasattr(client,"http"):
             client.source_guard = self
             client.max_attempts = 1
-            client.rate_interval = max(0.0, self.config.kkphim_rate_seconds if self.provider=="kk" else self.config.nguonc_rate_seconds)
+            client.rate_interval = max(0.0, {'kk':self.config.kkphim_rate_seconds,'nc':self.config.nguonc_rate_seconds,
+                                           'tmdb':self.config.tmdb_rate_seconds}[self.provider])
 
     async def call(self, client, operation):
         # Real clients guard each physical request, including metadata/JSON errors.
         if getattr(client,"source_guard",None) is self:
-            return await operation()
+            try:
+                return await operation()
+            except HTTPException as error:
+                if not isinstance(error,SourceCooldown) and error.status_code!=404 and not hasattr(error,'upstream_status'):
+                    await asyncio.to_thread(self.after,error)
+                raise
         await asyncio.to_thread(self.before)
         try:
             result = await operation()

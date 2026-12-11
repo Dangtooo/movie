@@ -6,6 +6,19 @@ import re
 import time
 import random
 import os
+import logging
+
+
+class RedactApiKeys(logging.Filter):
+    def filter(self, record):
+        message=record.getMessage()
+        if 'api_key=' in message:
+            record.msg=re.sub(r'([?&]api_key=)[^&\\s\\x22\\x27]+',r'\\1[REDACTED]',message)
+            record.args=()
+        return True
+
+
+logging.getLogger('httpx').addFilter(RedactApiKeys())
 from urllib.parse import quote, urljoin, urlparse
 
 import httpx

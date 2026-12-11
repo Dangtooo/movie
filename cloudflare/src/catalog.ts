@@ -47,11 +47,22 @@ export async function catalogStatus(db: Database) {
   const live = runner && Date.now()-runner.updated_at.getTime()<90000 ? runner.stats : {};
   const job = checkpoint ? { generation:checkpoint.generation,...checkpoint.stats } : {};
   // Only a fresh heartbeat can claim the external CLI is still running.
-  return { ...job,syncing:live.syncing ?? false,phase:live.phase ?? job.phase ?? 'idle',
+  const providerRows=await db.query("SELECT key,stats FROM catalog_state WHERE key IN ('ingest:kk','ingest:nc','source:kk','source:nc','source:tmdb')");
+  const providers:Row={},cooldown:Row={};
+  for(const row of providerRows){
+    const [kind,provider]=row.key.split(':');
+    if(kind==='ingest')providers[provider]=row.stats;
+    else cooldown[provider]={...row.stats,active:!!row.stats.cooldown_until&&Date.parse(row.stats.cooldown_until)>Date.now()};
+  }
+  const staged=Object.keys(providers).length>0;
+  return { ...job,catalogMode:active?.stats.catalogMode??'legacy',providers,cooldown,
+    sources:active?.stats.sources??{},duplicates:active?.stats.duplicates??0,ambiguous:active?.stats.ambiguous??0,
+    tmdb:{pending:active?.stats.tmdbPending??0,unmatched:active?.stats.tmdbUnmatched??0,ambiguous:active?.stats.tmdbAmbiguous??0},
+    syncing:live.syncing ?? false,phase:live.phase ?? job.phase ?? 'idle',
     completed:live.completed ?? (job.nc_next ? job.nc_next-1 : 0),
     total:live.total ?? job.nc_pages ?? job.primary_pages ?? 0,error:live.error ?? null,ready:!!active,
     complete:!!active && (active.stats.complete ?? true),totalMovies:active?.stats.total ?? null,
     addedMovies:active?.stats.added ?? 0,metadataOnly:active?.stats.metadataOnly ?? false,
-    unclassified:active?.stats.unclassified ?? 0,pendingPages:(job.pending_pages ?? []).length,
+    unclassified:active?.stats.unclassified ?? 0,pendingPages:staged?Object.values(providers).filter((p:any)=>['backfill','patch','delta'].includes(p.phase)).length:(job.pending_pages ?? []).length,
     updatedAt:active?.updated_at?.toISOString() ?? null };
 }

@@ -44,11 +44,13 @@ def stage_card(db, provider, movie, seen_at, *, force=False):
         old.last_seen = seen_at
         if not old.present:
             old.present, old.dirty = True, True
+            return True
         return False
     values = dict(provider=provider, slug=card.slug, modified=modified,
                   payload=card.model_dump(exclude_defaults=True), **normalized_identity(card),
                   status='included' if provider=='kk' else 'pending', matched_to=None, match_method=None,
-                  last_seen=seen_at, present=True, dirty=True, detail_attempted_at=None)
+                  last_seen=seen_at, present=True, dirty=True, detail_attempted_at=None,
+                  tmdb_status='pending', tmdb_checked_at=None)
     if old is None:
         db.add(SourceItem(**values, first_seen=seen_at))
     else:
@@ -64,8 +66,10 @@ def commit_page(factory, provider, listing, job, at, hide_before=None):
     with factory() as db, db.begin():
         changed = sum(stage_card(db, provider, movie, at) for movie in listing.items)
         if provider=='kk' and changed:
-            db.execute(update(SourceItem).where(SourceItem.provider=='nc').values(status='pending'))
+            db.execute(update(SourceItem).where(SourceItem.provider=='nc', SourceItem.status!='pending').values(status='pending'))
         if hide_before:
+            if provider=='kk':
+                db.execute(update(SourceItem).where(SourceItem.provider=='nc', SourceItem.status!='pending').values(status='pending'))
             db.execute(update(SourceItem).where(SourceItem.provider==provider,
                 SourceItem.last_seen < hide_before, SourceItem.present.is_(True)).values(present=False,dirty=True))
         save_checkpoint(db, provider, job)
@@ -179,6 +183,7 @@ def seed_legacy(factory):
         if active is None:
             return
         generation = active.generation
+        legacy_complete = bool(active.stats.get('complete'))
     for provider in ('kk','nc'):
         cursor = ''
         while True:
@@ -192,8 +197,10 @@ def seed_legacy(factory):
                 for slug,payload in rows:
                     if db.get(SourceItem,(provider,slug)) is None:
                         stage_card(db,provider,MovieCard(**{**payload,'slug':slug}),now())
+                        if payload.get('_import_status')=='unlisted':
+                            db.get(SourceItem,(provider,slug)).present=False
                 if provider=='kk':
-                    db.execute(update(SourceItem).where(SourceItem.provider=='nc').values(status='pending'))
+                    db.execute(update(SourceItem).where(SourceItem.provider=='nc', SourceItem.status!='pending').values(status='pending'))
             cursor = rows[-1][0]
     with factory() as db, db.begin():
-        db.add(CatalogState(key='staged_seed',generation=generation,stats={'done':True}))
+        db.add(CatalogState(key='staged_seed',generation=generation,stats={'done':True,'legacy_complete':legacy_complete}))

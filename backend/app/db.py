@@ -109,6 +109,8 @@ class SourceItem(Base):
         Index("ix_source_origin_year", "provider", "norm_origin_title", "year", "season"),
         Index("ix_source_work", "provider", "status", "slug"),
         Index("ix_source_dirty", "dirty", "provider", "slug"),
+        Index("ix_source_tmdb_work", "tmdb_status", "provider", "slug"),
+        Index("ix_source_canonical", "tmdb_ref_type", "tmdb_ref_id", "tmdb_ref_season"),
     )
     provider: Mapped[str] = mapped_column(String(16), primary_key=True)
     slug: Mapped[str] = mapped_column(String(300), primary_key=True)
@@ -132,6 +134,28 @@ class SourceItem(Base):
     present: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     dirty: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     detail_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tmdb_ref_type: Mapped[str | None] = mapped_column(String(10))
+    tmdb_ref_id: Mapped[str | None] = mapped_column(String(100))
+    tmdb_ref_season: Mapped[int | None] = mapped_column(Integer)
+    tmdb_status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
+    tmdb_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tmdb_method: Mapped[str | None] = mapped_column(String(20))
+
+
+class TmdbItem(Base):
+    __tablename__ = "tmdb_items"
+    media_type: Mapped[str] = mapped_column(String(10), primary_key=True)
+    tmdb_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    season: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class TmdbLookup(Base):
+    __tablename__ = "tmdb_lookups"
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class SourceTitle(Base):

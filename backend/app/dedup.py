@@ -82,7 +82,13 @@ async def resolve_ambiguous(client, factory, *, limit=50, config=settings):
             .order_by(SourceItem.slug).limit(max(0,min(limit,1000)))))
     resolved = []
     for slug in slugs:
-        detail = await guard.call(client,lambda:client.detail(slug))
+        try:
+            detail = await guard.call(client,lambda:client.detail(slug))
+        except Exception as error:
+            if getattr(error,'status_code',None)!=404:raise
+            with factory() as db,db.begin():
+                db.get(SourceItem,('nc',slug)).detail_attempted_at=now()
+            continue
         with factory() as db, db.begin():
             old = db.get(SourceItem,('nc',slug))
             if not old or old.status!='ambiguous':

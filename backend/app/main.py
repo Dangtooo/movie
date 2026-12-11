@@ -24,7 +24,7 @@ async def lifespan(app):
     secondary = NguonCClient(settings.nguonc_base_url)
     app.state.kk = client
     app.state.catalog = UnifiedCatalog(client, secondary, CatalogStore(SessionLocal))
-    task = asyncio.create_task(background_sync(app.state.catalog, settings.catalog_refresh_seconds)) if settings.catalog_autosync else None
+    task = asyncio.create_task(background_sync(app.state.catalog, settings.catalog_refresh_seconds)) if settings.catalog_autosync and settings.catalog_ingest_in_web else None
     try:
         yield
     finally:
