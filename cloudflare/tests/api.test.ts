@@ -187,6 +187,33 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
     status=await (await request('/catalog-status',{cookie:firstCookie})).json() as any;
     expect(status.syncing).toBe(false);
   });
+  it('overlays canonical TMDB metadata without replacing provider episodes or public IDs',async()=>{
+    const slug='film-1234567890abcdef12345678';
+    const row=(await db.query("SELECT payload FROM catalog_entries WHERE source_slug='nc-original'")).rows[0];
+    await db.query("UPDATE catalog_entries SET payload=$1 WHERE source_slug='nc-original'",
+      [{...row.payload,_tmdb_canonical:true,_index_partial:true,tmdb_type:'movie',tmdb_id:'900',tmdb_season:null}]);
+    await db.query('INSERT INTO tmdb_items(media_type,tmdb_id,season,payload,updated_at) VALUES($1,$2,$3,$4,now())',
+      ['movie','900',-1,{name:'TMDB Canonical',content:'TMDB overview',actor:['Official actor'],tmdb_type:'movie',tmdb_id:'900'}]);
+    const movie=await (await request('/movies/'+slug,{cookie:firstCookie})).json() as any;
+    expect(movie).toMatchObject({slug,name:'TMDB Canonical',content:'TMDB overview',actor:['Official actor']});
+    expect(movie.episodes[0].server_data[0].link_m3u8).toBeTruthy();
+    expect(sourceCalls.at(-1)).toMatchObject({slug:'nc-original',provider:'nc'});
+  });
+  it('reports staged progress and prevents bound source requests during persisted cooldown',async()=>{
+    const until=new Date(Date.now()+21600000).toISOString();
+    await db.query("INSERT INTO catalog_state(key,generation,updated_at,stats) VALUES('ingest:nc','test',now(),$1),('source:nc','nc',now(),$2)",
+      [{phase:'backfill',next_page:18},{cooldown_until:until,consecutive_errors:1,last_error_status:403}]);
+    await db.query(`INSERT INTO source_items(provider,slug,payload,kind,tmdb_type,tmdb_id,imdb_id,norm_slug,norm_title,norm_origin_title,status,first_seen,last_seen,tmdb_status)
+      VALUES('nc','staged','{}','','','','','staged','staged','','pending',now(),now(),'pending')`);
+    const status=await (await request('/catalog-status',{cookie:firstCookie})).json() as any;
+    expect(status.cooldown.nc).toMatchObject({active:true,last_error_status:403});
+    expect(status.providers.nc.next_page).toBe(18);expect(status.tmdb.pending).toBe(1);
+    const before=sourceCalls.length;
+    const blocked=await request('/movies/film-1234567890abcdef12345678?refresh=1',{cookie:firstCookie});
+    expect(blocked.status).toBe(503);expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect(sourceCalls.length).toBe(before);
+    await db.query("DELETE FROM catalog_state WHERE key IN ('ingest:nc','source:nc')");
+  });
   it('handles duplicate registration races without orphan profiles',async () => {
     const before=Number((await db.query('SELECT count(*) AS n FROM viewer_profiles')).rows[0].n);
     const body={name:'Racing Viewer',email:'race@example.com',password:'Password-2026!'};
