@@ -83,7 +83,9 @@ Truy cập **http://localhost:5173/#/browse** hoặc **Kho phim** trên navbar. 
 - Banner/hàng trang chủ dùng `/api/recommendations`: phim mới năm hiện tại/năm trước và tuyển chọn tên tuổi nổi bật từ metadata thật; không lấy phim cũ vừa sửa ngày cập nhật làm gợi ý mới. Artwork HD vẫn dùng API ảnh đã xác minh.
 - Có trang đầu/cuối, trước/tiếp, nhập số trang, giữ bộ lọc khi đổi trang và các năm trước 1970. Mặc định 24 phim/trang, không đưa toàn bộ ảnh vào DOM.
 
-### Đồng bộ và khởi động lại
+### Đồng bộ và khởi động lại (index cũ, chỉ còn cho compatibility test)
+
+Đường chạy mặc định hiện dùng staging + TMDB bên dưới; `build_index`/`primary_snapshot` cũ đã deprecated, không được scheduler gọi.
 
 Lượt đầu chạy nền sau migration, vẫn phải đọc hàng nghìn **trang listing** nên có thể mất nhiều phút; không tải hàng chục nghìn chi tiết/tập trước khi đưa phim vào kho. Trong lúc chưa có snapshot, vẫn duyệt nguồn chính bình thường; chi tiết slug thiếu ở nguồn chính có thể fallback sang nguồn thứ hai khi nhận **404**, không đổi nguồn khi chỉ bị lỗi mạng/503.
 
@@ -100,9 +102,98 @@ docker compose exec backend python -m scripts.sync_catalog
 
 `python -m scripts.smoke_source --full-catalog` chỉ kiểm tra nguồn chính. Không tác vụ nào tải video về server; DB lưu metadata danh mục, không phải bản sao video offline.
 
+## Ingest / dedup / danh mục TMDB mới
+
+**Phạm vi: toàn bộ phim của KKPhim + NguonC, không giới hạn năm/quốc gia. Không tải toàn bộ TMDB và không đưa phim TMDB không có nguồn vào tổng kho.**
+
+```text
+Listing hai nguồn → source_items/source_titles → dedup SQL offline
+                → đối chiếu ID/IMDb/tên-năm với TMDB → cache metadata PostgreSQL
+                → catalog_entries: một phim / một mùa TV → KKPhim trước, NguonC sau
+```
+
+- Migration **0007** thêm staging riêng tư, nối tiếp RLS **0006** đã có. **0008** thêm tham chiếu/cache TMDB. Không thay ID public, không sửa accounts/favorites/watch_progress; bảng mới bật RLS/revoke browser roles như các bảng cũ.
+- Ingest tuần tự, transaction mỗi trang cùng cursor; restart tiếp tục trang chưa commit. Chỉ lưu MovieCard, không episode inventory/URL video. Backfill một lần rồi vá từ trang đầu tới mốc bắt đầu cào; upsert không đổi modified chỉ cập nhật last_seen.
+- Delta mặc định 6 giờ: thường vài trang đầu, **không tạo generation mới / không quét toàn bộ mỗi chu kỳ**. Full rescan mặc định 30 ngày hoặc `--full`; chỉ sau full + patch thành công mới được ẩn dòng biến mất, không xóa alias.
+- Thứ tự giảm dần modified được kiểm tra cả trong/trên ranh giới trang. KK dùng tham số adapter đã có `sort_field=modified.time&sort_type=desc`; NC không nhận tham số sort tự đoán. Fixture kiểm tra contract. **Chưa xác minh toàn bộ thứ tự live của hai API trong lượt này**; thiếu/lệch timestamp thì không early-stop hay tiến watermark theo suy đoán, delta bị chặn tối đa 3 trang và báo `order_error`, không tự chuyển sang quét hàng nghìn trang.
+- Rate riêng: KK 0,5s, NC 2s, jitter 0–30%, NC semaphore 1. User-Agent Cinevo-Metadata rõ ràng. 403/429 hoặc 5 lỗi liên tiếp → cooldown DB ít nhất 6 giờ, tôn trọng Retry-After dài hơn; restart không reset. Nguồn còn lại vẫn chạy. Không proxy/IP rotation/challenge bypass.
+- Dedup không gọi mạng, không nạp cả kho vào RAM: TMDB/type/season → IMDb/season → slug/year/season → tên chuẩn hóa/year/season; giữ kiểm tra xung đột loại/ID/mùa. Nhiều kết quả chọn modified mới nhất rồi slug. Mơ hồ năm thiếu/lệch ±1 giữ visible trong kết quả nguồn, chỉ gọi detail khi chủ động `resolve_ambiguous`.
+- TMDB chỉ resolve phim đã thu thập; không đoán match khi thiếu năm/xung đột ID/nhiều ứng viên. Tên, ảnh, rating, overview/cast được đọc từ cache TMDB; tập/server vẫn từ provider được chọn. TV giữ từng mùa riêng để không gộp nhầm và giữ lịch sử.
+- Tất cả metadata TMDB mới được xây off-request; homepage đọc read model, không fan-out 20 request nguồn mỗi lần sync. Phim chưa khớp giữ staging/alias, không được giả danh TMDB.
+- **Không tự thay kho cũ bằng 500 phim resolve đầu tiên.** Chờ đủ staging/seed snapshot và xử lý hết pending; lần chuyển legacy → TMDB yêu cầu `publish --activate-tmdb` + xác nhận `ACTIVATE`. Preview in tổng hiện tại/dự kiến. Sau đó delta upsert cùng generation; URL/ID cũ vẫn lookup được.
+- `/api/catalog-status` giữ trường cũ, thêm provider checkpoints/cooldown, số nguồn/trùng/mơ hồ, `catalogMode`, tiến độ TMDB. `complete` không phải chứng nhận nguồn video phát được.
+
+### Các biến mới (chỉ server)
+
+| Biến | Mặc định |
+| --- | --- |
+| CATALOG_INGEST_IN_WEB | true; đặt false để chỉ ingest bằng cron/CLI |
+| KKPHIM_RATE_SECONDS / NGUONC_RATE_SECONDS | 0.5 / 2.0 |
+| SOURCE_COOLDOWN_SECONDS / SOURCE_ERROR_THRESHOLD | 21600 / 5 |
+| FULL_RESCAN_DAYS | 30; 0 tắt full tự động, vẫn có lệnh tay |
+| DELTA_MAX_PAGES | 100 khi order đã xác minh; 3 nếu không đáng tin |
+| TMDB_RESOLVE_LIMIT / TMDB_RATE_SECONDS | 500 mỗi batch / 0.3 |
+| TMDB_CACHE_DAYS / TMDB_RETRY_DAYS | 30 / 7 |
+| TMDB_KEY | API key v3, bắt buộc để xây danh mục canonical |
+
+`CATALOG_AUTOSYNC=false` tắt scheduler; `CATALOG_INGEST_IN_WEB=false` không tạo crawler trong web process, CLI vẫn chạy được. GitHub Actions cần secret **TMDB_KEY** riêng bên cạnh **CINEVO_DATABASE_URL**; Worker cinevo-sources vẫn cần runtime secret cho discovery. Không đặt `VITE_TMDB_KEY`, không gửi key/DSN vào chat/Git. Key được lọc khỏi HTTP logs.
+
+### Chạy từng bước trên local (sau backup, không phải lệnh test)
+
+Không chạy `down -v` hoặc ghi đè `.env`. Giữ port của máy: frontend 5173, backend 8001, DB host 15432 nếu 55432 bị Windows chặn. Với DB đang dùng, backup trước rồi mới upgrade head; các lệnh dưới thay metadata staging/read model, không tài khoản. DB service phải healthy. Build image mới bằng `docker compose build backend` trước (build không tự migrate DB); khi khởi động web lần đầu nên đặt `CATALOG_INGEST_IN_WEB=false` để tự kiểm tra từng bước.
+
+```sh
+# Trước hết kiểm tra key; 401 nghĩa chưa có quyền/key không hợp lệ.
+docker compose run --rm --no-deps backend python -m scripts.check_tmdb
+docker compose run --rm --no-deps backend python -m alembic upgrade head
+
+# Tận dụng dữ liệu catalog local cũ, chỉ ghi staging; không gọi provider.
+docker compose run --rm --no-deps backend python -m scripts.seed_staging
+
+# Lần đầu / khi có quyền truy cập nguồn. Các trang đã commit sẽ không cào lại.
+docker compose run --rm --no-deps backend python -m scripts.ingest --provider all
+# Khi cần cào đủ hiếm: ingest --provider kk --full (hoặc nc).
+# Nguồn cooldown không bị gọi kể cả khi --full.
+
+docker compose run --rm --no-deps backend python -m scripts.dedup --all
+docker compose run --rm --no-deps backend python -m scripts.resolve_ambiguous --limit 50
+
+# Lặp batch này khi còn tmdb.pending. Cache bền vững nên không gọi lại cùng ID.
+docker compose run --rm --no-deps backend python -m scripts.resolve_tmdb --limit 5000
+# Sau khi sửa metadata/key hoặc muốn thử lại ca chưa khớp đã hết TTL: thêm --retry.
+docker compose run --rm --no-deps backend python -m scripts.publish
+# Chỉ khi preview hợp lý và đã hết pending: xác nhận chuyển kho cũ sang TMDB.
+docker compose run --rm --no-deps backend python -m scripts.publish --activate-tmdb
+
+# Chu kỳ thường: chỉ backfill chưa xong / delta đến hạn + dedup + TMDB batch + publish.
+docker compose run --rm --no-deps backend python -m scripts.sync_catalog
+```
+
+Mỗi lệnh dùng cùng advisory lock PostgreSQL. Nếu 403/429: xem cooldown, dừng chạy lặp, chờ thời hạn/quyền truy cập; không xóa checkpoint để thử lại. Không thể bảo đảm phim NC xem được chỉ bằng việc nhập metadata.
+
+### Tự kiểm tra mà không đụng DB local / Supabase
+
+Fixture mặc định dùng SQLite riêng; `TEST_DATABASE_URL` tạo/xóa **schema test ngẫu nhiên**, không reset public. Chỉ trỏ tới server test chuyên dụng. Ví dụ container PostgreSQL 16 riêng (credential minh họa chỉ cho DB test):
+
+```sh
+docker build -t cinevo-staged-test-backend ./backend
+docker run --rm -d --name cinevo-staged-test-pg --memory=512m -e POSTGRES_USER=cinevo_test -e POSTGRES_PASSWORD=cinevo_test_only -e POSTGRES_DB=postgres postgres:16-alpine
+
+docker run --rm --memory=512m cinevo-staged-test-backend python -m pytest -q
+docker run --rm --memory=512m --network container:cinevo-staged-test-pg -e TEST_DATABASE_URL=postgresql+psycopg://cinevo_test:cinevo_test_only@127.0.0.1:5432/postgres cinevo-staged-test-backend python -m pytest -q
+
+# Stress opt-in: 46.000 source rows, 23.000 canonical cards; không gọi mạng.
+docker run --rm --memory=512m --network container:cinevo-staged-test-pg -e TEST_DATABASE_URL=postgresql+psycopg://cinevo_test:cinevo_test_only@127.0.0.1:5432/postgres -e STAGED_STRESS_ITEMS=23000 cinevo-staged-test-backend python -m pytest tests/test_staged_memory.py -q -s
+docker stop cinevo-staged-test-pg
+```
+
+Fixture đã chứng minh backfill 100 trang + 1 lượt vá, delta không đổi chỉ 1 request; đây **không phải cam kết mọi lượt live chỉ 1–3 request**. Stress chạy trong giới hạn 512MiB, peak Python RSS khoảng 111MiB (không tính PostgreSQL riêng); không suy ra Supabase/Render Free đủ quota/hiệu năng cho mọi kho thật. Theo dõi dung lượng staging + cache + index/WAL trước khi nhập lớn.
+
+TMDB live smoke trong lượt triển khai này nhận **401**, nên chưa chạy đối chiếu thật toàn kho, chưa đổi catalog local/Supabase. Sửa key rồi kiểm tra bằng `scripts.check_tmdb` trước. Kiểm tra quota/điều khoản và bổ sung attribution TMDB theo hướng dẫn của TMDB khi public; không tuyên bố được TMDB chứng thực.
+
 ## Dữ liệu thật và TMDB_KEY
 
-**Không cần TMDB key để duyệt, tìm và xem phim từ hai nguồn.** Metadata rating/trailer/genre/runtime có sẵn được adapter đọc từ nguồn.
+**Kho legacy/cached vẫn đọc và phát được khi thiếu TMDB key; xây/cập nhật danh mục canonical mới cần TMDB_KEY hợp lệ.** Metadata ở danh mục canonical lấy từ TMDB, còn tập/link phát lấy từ hai nguồn.
 
 Muốn các hàng **Đang thịnh hành, Phổ biến, Đánh giá cao theo TMDB**:
 
