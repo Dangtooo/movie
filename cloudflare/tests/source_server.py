@@ -21,6 +21,9 @@ def upstream(request):
         return httpx.Response(200, json=value)
     if request.url.path.startswith("/api/film/"):
         return httpx.Response(200, json={"movie": {"slug": "nc-original", "name": "Phim bổ sung", "year": "2026",
+            "category": {"format": {"group": {"name": "Định dạng"}, "list": [{"name": "Phim lẻ"}]},
+                         "genre": {"group": {"name": "Thể loại"}, "list": [{"name": "Hành động"}]},
+                         "country": {"group": {"name": "Quốc gia"}, "list": [{"name": "Việt Nam"}]}},
             "episodes": [{"server_name": "Vietsub", "items": [{"slug": "1", "name": "Tập 1", "m3u8": "https://nc.test/a.m3u8"}]}]}})
     if request.url.path.endswith("/images"):
         return httpx.Response(200, json={"data": {"images": []}})

@@ -72,6 +72,7 @@ export default function Explore({ catalogs, categoryRoute = false, countryRoute 
   for (const key of ['keyword', 'type', 'category', 'country', 'year', 'page']) if (filters.get(key)) query.set(key, filters.get(key));
   const sort = params.get('sort');
   if (['year-desc', 'year-asc'].includes(sort)) { query.set('sort_field', 'year'); query.set('sort_type', sort.split('-')[1]); }
+  const coverage = useApi('/catalog-status');
   const results = useApi('/movies?' + query);
   const page = Math.max(1, Number(params.get('page')) || 1);
   const categoryName = catalogs.data?.categories.find(c => c.slug === route.slug)?.name;
@@ -80,6 +81,7 @@ export default function Explore({ catalogs, categoryRoute = false, countryRoute 
   return <div className="page-content explore-page"><div className="page-heading"><h1>{title}</h1>{results.data?.pagination.totalItems != null && <span className="mono muted">{results.data.pagination.totalItems.toLocaleString('vi-VN')} phim</span>}</div>
     <FilterBar catalogs={catalogs} params={filters} draft={draft} routeType={route.type} onDraft={value => { setDraft(value); clearTimeout(timer.current); timer.current = setTimeout(() => update('keyword', value.trim()), 300); }}
       onUpdate={update} onClear={()=>{setDraft('');update('keyword','');}} onSubmit={e => { e.preventDefault(); update('keyword', draft.trim()); }} onReset={() => { clearTimeout(timer.current); setDraft(''); setParams({}); }}/>
+    {coverage.data?.metadataOnly&&<p className="filter-note">{coverage.data.complete?'Đã lập chỉ mục danh sách hai nguồn.':'Đang lập chỉ mục; số lượng hiển thị là phần đã đọc được.'}{coverage.data.unclassified>0&&' Một số phim đang bổ sung thông tin thể loại/quốc gia khi mở; bộ lọc chỉ tính metadata đã biết.'}</p>}
     <section id="ket-qua" className="results-section" data-scroll-section={keyword ? 'Kết quả tìm kiếm' : title} aria-labelledby="results-title"><div className="section-heading"><h2 id="results-title">{keyword ? '“' + keyword + '”' : title}</h2>{results.data?.items.length>0&&<p className="catalog-range">{catalogRange(results.data)}</p>}</div>
       {results.loading || results.error || !results.data?.items.length ? <State {...results}/> : <MovieGrid items={results.data.items}/>}
       {!results.loading && !results.error && results.data?.pagination.totalPages > 0 && <Pagination page={page} pages={results.data.pagination.totalPages} onPage={p => update('page', String(p))}/>}

@@ -13,6 +13,7 @@ from .discovery import discover
 
 class SourceRequest(BaseModel):
     operation: Literal["listing", "detail", "artwork", "catalog", "discovery", "fold", "credentials", "progress_input"]
+    refresh: bool = False
     signup: bool = False
     slug: str = Field(default="", max_length=300)
     provider: Literal["", "kk", "nc"] = ""
@@ -61,13 +62,13 @@ def create_source_app(transport=None):
             "country": {fold(t["name"]): t for t in body.countries},
         }
         if body.provider:
-            return await (primary if body.provider == "kk" else local_secondary).detail(body.slug)
+            return await (primary if body.provider == "kk" else local_secondary).detail(body.slug,refresh=body.refresh)
         from fastapi import HTTPException
         try:
-            return await primary.detail(body.slug)
+            return await primary.detail(body.slug,refresh=body.refresh)
         except HTTPException as exc:
             if exc.status_code != 404:
                 raise
-            return await local_secondary.detail(body.slug)
+            return await local_secondary.detail(body.slug,refresh=body.refresh)
 
     return app

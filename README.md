@@ -4,7 +4,7 @@ Website xem phim tiếng Việt, giao diện theo `CLAUDE_PROMPT.md` và landing
 
 ## Deploy Cloudflare + Supabase, không Docker
 
-Xem **[docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)**: frontend + API trên Workers, PostgreSQL trên Supabase qua Hyperdrive, giữ giao diện/player/API và importer cũ. Chỉ cần điền Hyperdrive ID, kết nối DB và secret đồng bộ. Hướng dẫn thao tác dashboard Free: **[DEPLOY_CLOUDFLARE_WEB_FREE.md](docs/DEPLOY_CLOUDFLARE_WEB_FREE.md)**. Đã bỏ cấu hình CPU riêng của Paid, nhưng **chưa xác minh toàn bộ API vừa CPU Workers Free**; không hạ PBKDF2 600.000 vòng hoặc hứa chạy miễn phí ổn định.
+Xem **[docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)**: frontend + API trên Workers, PostgreSQL trên Supabase qua Hyperdrive, giữ giao diện/API và dữ liệu tài khoản; index hai nguồn nhẹ, làm mới chi tiết khi xem. Chỉ cần điền Hyperdrive ID, kết nối DB và secret đồng bộ. Hướng dẫn thao tác dashboard Free: **[DEPLOY_CLOUDFLARE_WEB_FREE.md](docs/DEPLOY_CLOUDFLARE_WEB_FREE.md)**. Đã bỏ cấu hình CPU riêng của Paid, nhưng **chưa xác minh toàn bộ API vừa CPU Workers Free**; không hạ PBKDF2 600.000 vòng hoặc hứa chạy miễn phí ổn định.
 
 ## Chạy local bằng Docker (tùy chọn)
 
@@ -68,7 +68,7 @@ Không dùng `down -v` trừ khi muốn xóa DB.
 - Để đọc được lịch sử đã lưu trước đây và đồng bộ với nguồn gốc, vị trí resume trong DB/local cache vẫn theo **clock nguồn**. Player ánh xạ nguồn → clock sạch khi mở, và currentTime đo được → clock nguồn khi lưu. UI/timeline không nhảy khi đi qua điểm cắt.
 - Đã đối chiếu 4 phim thật: Căn Nhà Không Mái Che **3004,22 → 2969,52s**, Kẻ Tạo Mưa **2535,68 → 2533,68s**, Thăng Cấp Một Mình **1460,22 → 1425,52s**, Truy Tìm Công Lý / Thám Tử Neagley **3477,06 → 3442,36s**.
 - Chromium phát thật qua điểm nối của **Căn Nhà Không Mái Che** và **Thăng Cấp Một Mình**: **0 request segment spot, 0 seeking, 0 waiting** trong hai khoảng kiểm tra. Pause/reload Căn Nhà khôi phục **906,177661s** clock sạch từ bản lưu **940,877661s** clock nguồn.
-- Ưu tiên hls.js/MSE để lọc trước buffer. Native-only chuẩn bị playlist blob với URI tuyệt đối trước khi gán video.src; phần này có unit test, **chưa kiểm tra Safari/thiết bị iOS thật**. Multi-variant đồng nhất giữ cùng timeline; sidecar audio/subtitle, live/LL-HLS, DRM lạ hoặc ranh giới không chắc chắn được giữ nguyên và báo chưa hỗ trợ, không cắt liều gây lệch tiếng/mất cảnh.
+- iPhone/iPad ưu tiên native HLS đã chuẩn bị playlist sạch; desktop ưu tiên hls.js/MSE, giới hạn buffer trước/sau trên Apple. Theo dõi fullscreen WebKit, giữ vị trí khi recovery và có nút làm mới nguồn. **Chưa xác minh trên iPhone thật 20–30 phút**; xem [hướng dẫn kiểm tra](docs/PLAYBACK_CATALOG_RECOMMENDATIONS.md). Multi-variant đồng nhất giữ cùng timeline; sidecar audio/subtitle, live/LL-HLS, DRM lạ hoặc ranh giới không chắc chắn được giữ nguyên và báo chưa hỗ trợ, không cắt liều gây lệch tiếng/mất cảnh.
 - Segment `convertv*` chứa cảnh phim có banner tài trợ nên **không cắt**. Không xóa quảng cáo đã in/trộn vào cảnh phim, không can thiệp iframe khác origin và không hứa lọc được mọi nguồn/định dạng chưa nhận diện.
 
 ## Kho phim hợp nhất
@@ -76,18 +76,18 @@ Không dùng `down -v` trừ khi muốn xóa DB.
 Truy cập **http://localhost:5173/#/browse** hoặc **Kho phim** trên navbar. Giao diện chỉ ghi **Kho phim**, không có tên nhà cung cấp; ô liên kết “Toàn bộ kho phim KKPhim” đã được bỏ.
 
 - `/api/movies` phân trang/lọc/tìm trên **một danh mục thống nhất trong PostgreSQL**, không cộng hai số tổng hoặc nối hai trang nguồn rồi bỏ trùng cục bộ.
-- Đọc tất cả trang từ `/v1/api/danh-sach` của KKPhim và `/api/films/phim-moi-cap-nhat` của NguonC. Giữ phim KKPhim; chỉ bổ sung phim còn thiếu, đã có tập với HLS/embed hợp lệ ở nguồn thứ hai.
+- Đọc tất cả trang từ `/v1/api/danh-sach` của KKPhim và `/api/films/phim-moi-cap-nhat` của NguonC. Giữ phim KKPhim khi trùng; bổ sung phim còn thiếu ngay từ listing nguồn thứ hai, không chặn nhập kho để tải trước toàn bộ danh sách tập. Có URL trong metadata không có nghĩa đã kiểm chứng phát được.
 - Ưu tiên mã TMDB theo **loại + ID + mùa TV**, rồi IMDb và tên/tên gốc + năm khi không có mã mâu thuẫn. Không gộp mùa 0/1/2; phần tiếp theo của phim điện ảnh được phân biệt bằng ID phim chứ không coi là mùa TV. Tên khác nhau/thiếu mã vẫn có thể mơ hồ; ưu tiên không xóa nhầm phim khác.
 - Phim bổ sung được gọi bằng ID public ổn định `film-...`, ánh xạ về slug nguồn bên trong server. Chi tiết, chọn server/tập, yêu thích và tiến độ cùng dùng ID này. Alias đã lưu vẫn đọc được dù bản ghi không còn xuất hiện trong danh sách hợp nhất.
 - Chuẩn hóa thể loại/quốc gia, ảnh dọc/ngang (API thứ hai đặt tên thumb/poster ngược nguồn chính), diễn viên và các nhóm tập. Không tạo điểm đánh giá từ mã IMDb/TMDB.
-- Banner vẫn dùng `/api/featured` với artwork HD đã xác minh; các hàng mới cập nhật, bộ lọc và tìm kiếm dùng danh mục hợp nhất.
+- Banner/hàng trang chủ dùng `/api/recommendations`: phim mới năm hiện tại/năm trước và tuyển chọn tên tuổi nổi bật từ metadata thật; không lấy phim cũ vừa sửa ngày cập nhật làm gợi ý mới. Artwork HD vẫn dùng API ảnh đã xác minh.
 - Có trang đầu/cuối, trước/tiếp, nhập số trang, giữ bộ lọc khi đổi trang và các năm trước 1970. Mặc định 24 phim/trang, không đưa toàn bộ ảnh vào DOM.
 
 ### Đồng bộ và khởi động lại
 
-Lượt đầu chạy nền sau migration, phải đọc hàng nghìn trang và kiểm tra các phim bổ sung nên có thể mất nhiều phút. Trong lúc chưa có snapshot, vẫn duyệt nguồn chính bình thường; chi tiết slug thiếu ở nguồn chính có thể fallback sang nguồn thứ hai khi nhận **404**, không đổi nguồn khi chỉ bị lỗi mạng/503.
+Lượt đầu chạy nền sau migration, vẫn phải đọc hàng nghìn **trang listing** nên có thể mất nhiều phút; không tải hàng chục nghìn chi tiết/tập trước khi đưa phim vào kho. Trong lúc chưa có snapshot, vẫn duyệt nguồn chính bình thường; chi tiết slug thiếu ở nguồn chính có thể fallback sang nguồn thứ hai khi nhận **404**, không đổi nguồn khi chỉ bị lỗi mạng/503.
 
-Sau khi có đủ nguồn chính, hệ thống công bố nền danh mục rồi **thêm phim bổ sung theo từng trang đã xác minh**, không chờ xử lý xong toàn nguồn thứ hai. Mỗi trang lấy thành công và metadata đã chuẩn hóa được lưu vào `catalog_cache`; các phim mới, số lượng thật và con trỏ tiến độ được commit cùng transaction. Trang/chi tiết bị 502/429 được đưa vào danh sách chờ, không hủy các trang khác. Restart backend sẽ đọc checkpoint và tiếp tục, không quét lại từ đầu. Có giới hạn nhịp gọi, tối đa hai worker quét nguồn chính, tôn trọng Retry-After, retry hữu hạn và khóa PostgreSQL ngăn chạy trùng.
+Sau khi có đủ nguồn chính, hệ thống công bố nền danh mục rồi thêm listing bổ sung từng trang. Checkpoint mới `index` độc lập: giữ nguyên checkpoint/cache cũ và alias `film-...`, không reset DB. Trang lỗi 502/429 được chờ thử lại; restart tiếp tục từ các trang đã commit. Vẫn giữ pacing, Retry-After, retry hữu hạn và advisory lock. Khi mở phim/xem, tải chi tiết mới và bổ sung phân loại còn thiếu. `metadataOnly`/`unclassified` trong trạng thái phản ánh phần metadata chưa đầy đủ; `complete` chỉ xác nhận đã quét hết listing, **không chứng nhận mọi nguồn video phát được**.
 
 - Tự làm mới mỗi **6 giờ**, cấu hình `CATALOG_REFRESH_SECONDS`.
 - Danh mục, cache trang/chi tiết và checkpoint đều được giữ trong volume DB qua restart. Lượt chưa xong được ưu tiên tiếp tục ngay, kể cả khi danh mục vừa có cập nhật mới.
@@ -121,7 +121,7 @@ Khi **không có key**:
 
 - Hero dùng phim mới cập nhật thật.
 - Hàng đánh giá cao sắp theo điểm TMDB/IMDb thật trong các danh mục đã tải, không tuyên bố là bảng điểm toàn bộ kho.
-- Top 10 hôm nay dựa trên lượt mở **trên trình duyệt này** (có tooltip giải thích), chỉ hiện khi có lượt mở. Không tạo 10 mục giả để lấp chỗ.
+- Không dùng lượt mở trên một trình duyệt để gọi là Top 10 toàn hệ thống. Không có TMDB key vẫn có tuyển chọn “Phim nổi bật” và “Mới ra mắt”; không tự tạo bảng xếp hạng hay điểm đánh giá.
 - Không tự gắn nhãn thịnh hành/phổ biến nếu không có nguồn ranking.
 
 Không tạo match %, age rating, runtime hay điểm đánh giá giả. Trường thiếu hoặc placeholder “Đang cập nhật” được bỏ khỏi metadata.

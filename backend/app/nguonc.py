@@ -53,7 +53,8 @@ def as_raw(raw, canonical=None):
             "episode_current": raw.get("current_episode") or "", "time": raw.get("time") or "",
             "tmdb": raw.get("tmdb") or {}, "imdb": raw.get("imdb") or {},
             "modified": {"time": raw.get("modified") or ""},
-            "category": tags["category"], "country": tags["country"], "type": tags["type"],
+            "category": tags["category"], "country": tags["country"],
+            "type": tags["type"] or {"movie":"single","tv":"series"}.get((raw.get("tmdb") or {}).get("type"), ""),
             "content": raw.get("description") or "", "actor": raw.get("casts"), "director": raw.get("director"),
             "episode_total": raw.get("total_episodes"), "status": raw.get("status") or "",
             "trailer_url": safe_url(raw.get("trailer_url"))}
@@ -67,7 +68,7 @@ def normalize_list(payload):
     for movie in payload["items"]:
         raw = as_raw(movie)
         # A multi-episode entry supplies a coarse TV identity before full genre/format
-        # normalization. All newly included entries are still validated via detail().
+        # normalization. Episode lists are fetched only when opening a movie.
         if not raw["type"] and str(movie.get("total_episodes") or "").isdigit() and int(movie["total_episodes"]) > 1:
             raw["type"] = "series"
         items.append(card(raw, "https://img.nguonc.com"))
@@ -79,12 +80,15 @@ def normalize_list(payload):
 def detail(payload, canonical=None):
     movie = payload["movie"]
     groups = []
-    for group in movie.get("episodes") or []:
+    source_groups=movie.get("episodes") or []
+    if isinstance(source_groups,dict):source_groups=[source_groups] if any(k in source_groups for k in ("items","server_data")) else list(source_groups.values())
+    for group in source_groups:
+        if not isinstance(group,dict):continue
         groups.append({"server_name": group.get("server_name") or "Server", "server_data": [
             {"name": episode.get("name"), "slug": episode.get("slug"),
              "link_embed": episode.get("embed") or episode.get("link_embed"),
              "link_m3u8": episode.get("m3u8") or episode.get("link_m3u8")}
-            for episode in group.get("items") or []]})
+            for episode in group.get("items") or group.get("server_data") or [] if isinstance(episode,dict)]})
     result = normalize_detail({"movie": as_raw(movie, canonical), "episodes": groups})
     # Do not collide with another provider's server IDs when episode names happen to match.
     for server in result.episodes:
@@ -104,8 +108,16 @@ class NguonCClient(KKPhimClient):
         except (ValueError, TypeError, KeyError, ValidationError) as exc:
             raise HTTPException(503, "Dữ liệu danh sách tạm thời không hợp lệ.") from exc
 
-    async def detail(self, slug):
-        payload = await self.get("/api/film/" + quote(slug, safe=""), ttl=120, detail=True)
+    async def detail(self, slug, refresh=False):
+        if refresh:
+            path="/api/film/" + quote(slug, safe="")
+            self.cache={k:v for k,v in self.cache.items() if k[0]!=path}
+        try:
+            payload = await self.get("/api/film/" + quote(slug, safe=""), ttl=120, detail=True)
+        except HTTPException as exc:
+            if exc.status_code==404:
+                raise HTTPException(404,"Nguồn hiện tại không còn cung cấp thông tin phim này. Vui lòng thử lại sau.") from None
+            raise
         if not payload.get("movie"):
             raise HTTPException(404, "Không tìm thấy phim.")
         try:

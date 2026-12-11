@@ -15,6 +15,7 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
   const port = 18789;
   let firstCookie = '', secondCookie = '', firstId = '', detail: any;
   const python = process.env.CINEVO_TEST_PYTHON ?? resolve(root,process.platform==='win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+  const sourceCalls: any[]=[];
   const pending: Promise<unknown>[] = [];
   const ctx = { waitUntil:(p:Promise<unknown>) => pending.push(p),passThroughOnException:() => {},props:{} } as unknown as ExecutionContext;
   async function request(path: string,options: { method?: string; body?: any; cookie?: string; identity?: string; headers?: Record<string,string> }={}) {
@@ -46,7 +47,7 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
       catch { if(i===99) throw Error('Test metadata server did not start'); await delay(100); }
     }
     env={ DB:{connectionString:url.toString()} as Hyperdrive,
-      SOURCES:{fetch:async (_url: any,init: any) => fetch('http://127.0.0.1:'+port+'/internal',init)} as Fetcher,
+      SOURCES:{fetch:async (_url: any,init: any) => {const body=JSON.parse(init.body);if(body.operation==='detail')sourceCalls.push({slug:body.slug,refresh:body.refresh,provider:body.provider});return fetch('http://127.0.0.1:'+port+'/internal',init);}} as Fetcher,
       ASSETS:{fetch:async () => new Response('<html>Cinevo</html>',{headers:{'Content-Type':'text/html'}})} as unknown as Fetcher };
   },30000);
   afterAll(async () => {
@@ -57,7 +58,7 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
   it('serves unchanged assets, health and mandatory auth; unknown API is JSON, not SPA HTML',async () => {
     expect(await (await worker.fetch(new Request('https://cinevo.test/'),env,ctx)).text()).toContain('Cinevo');
     expect(await (await request('/health')).json()).toEqual({status:'ok'});
-    for(const path of ['/movies','/movies/phim-thu','/movies/phim-thu/images','/catalogs','/catalog-status','/featured','/discovery','/viewer','/favorites','/continue','/library/phim-thu']) {
+    for(const path of ['/movies','/movies/phim-thu','/movies/phim-thu/images','/catalogs','/catalog-status','/recommendations','/featured','/discovery','/viewer','/favorites','/continue','/library/phim-thu']) {
       const response=await request(path); expect(response.status,path).toBe(401);
       expect(response.headers.get('Cache-Control')).toBe('no-store');
     }
@@ -153,6 +154,28 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
     expect(supplemental.slug).toBe('film-1234567890abcdef12345678'); expect(supplemental.name).toBe('Phim bổ sung');
     expect(supplemental.episodes[0].id).not.toBe(detail.episodes[0].id);
     expect(await (await request('/movies/film-1234567890abcdef12345678/images',{cookie:firstCookie})).json()).toEqual({backdrops:[]});
+  });
+  it('serves precomputed homepage recommendations and safely falls back before the first job',async()=>{
+    expect(await (await request('/recommendations',{cookie:firstCookie})).json()).toMatchObject({ready:false,hero:[]});
+    const snapshot={ready:true,hero:[{slug:'fresh',name:'Fresh',year:2026}],selection:'editorial'};
+    await db.query("INSERT INTO catalog_state(key,generation,updated_at,stats) VALUES('home',$1,now(),$2)",[crypto.randomUUID(),snapshot]);
+    expect(await (await request('/recommendations',{cookie:firstCookie})).json()).toEqual(snapshot);
+  });
+  it('refreshes episode metadata on watch and lazily enriches a supplemental card only once',async()=>{
+    await request('/movies/phim-thu?refresh=1',{cookie:firstCookie});
+    expect(sourceCalls.at(-1)).toMatchObject({slug:'phim-thu',refresh:true});
+    await db.query(`UPDATE catalog_entries SET payload=jsonb_set(payload::jsonb,'{_index_partial}','true')::json
+      WHERE source_slug='nc-original'`);
+    await db.query(`UPDATE catalog_state SET stats=jsonb_set(stats::jsonb,'{unclassified}','1')::json WHERE key='active'`);
+    const movie=await (await request('/movies/film-1234567890abcdef12345678?refresh=1',{cookie:firstCookie})).json() as any;
+    expect(sourceCalls.at(-1)).toMatchObject({slug:'nc-original',provider:'nc',refresh:true});
+    expect(movie.slug).toBe('film-1234567890abcdef12345678');
+    const row=(await db.query("SELECT payload,categories FROM catalog_entries WHERE source_slug='nc-original'")).rows[0];
+    expect(row.payload._index_partial).toBe(false);expect(row.categories).toContain('|hanh-dong|');
+    expect(row.payload).not.toHaveProperty('episodes');
+    expect((await db.query("SELECT stats FROM catalog_state WHERE key='active'")).rows[0].stats.unclassified).toBe(0);
+    await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie});
+    expect((await db.query("SELECT stats FROM catalog_state WHERE key='active'")).rows[0].stats.unclassified).toBe(0);
   });
   it('only claims an importer is running while its heartbeat is fresh',async () => {
     const generation=crypto.randomUUID();

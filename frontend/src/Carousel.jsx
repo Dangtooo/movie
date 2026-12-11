@@ -27,8 +27,9 @@ export function Carousel({ title, items, href, ranked = false, explanation }) {
     </div>{!view.start && <button className="carousel-arrow prev" aria-label={'Cuộn trái: ' + title} onClick={() => scroll(Math.max(0,view.page-1))}><ChevronLeft size={36}/></button>}{!view.end && <button className="carousel-arrow next" aria-label={'Cuộn phải: ' + title} onClick={() => scroll(view.page+1)}><ChevronRight size={36}/></button>}</div>
   </motion.section>;
 }
-export function GenreRow({ genre }) {
+export function GenreRow({ genre, items }) {
   const ref = useRef(null), near = useNear(ref, '700px');
-  const resource = useApi(near ? '/movies?category=' + genre.slug : null);
+  const resource = useApi(items===undefined&&near ? '/movies?category=' + genre.slug : null);
+  if(items!==undefined)return items.length?<Carousel title={genre.name} items={items} href={'/the-loai/'+genre.slug}/>:null;
   return <div ref={ref} className="genre-slot">{resource.data ? <Carousel title={genre.name} items={resource.data.items} href={'/the-loai/' + genre.slug}/> : near && resource.error ? <div className="row-loading"><h2>{genre.name}</h2><State error={resource.error} retry={resource.retry}/></div> : <div className="row-loading"><h2>{genre.name}</h2><State loading/></div>}</div>;
 }

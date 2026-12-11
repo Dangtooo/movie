@@ -112,6 +112,14 @@ async def featured(request: Request):
     return await request.app.state.kk.listing()
 
 
+@protected.get("/api/recommendations")
+def recommendations(db: DB):
+    from .recommendations import empty_home
+    from .db import CatalogState
+    row=db.get(CatalogState,'home')
+    return row.stats if row else empty_home()
+
+
 @protected.get("/api/discovery")
 async def discovery(request: Request):
     from .discovery import discover
@@ -137,8 +145,8 @@ async def artwork(slug: Slug, request: Request):
 
 
 @protected.get("/api/movies/{slug}", response_model=MovieDetail)
-async def detail(slug: Slug, request: Request):
-    return await source(request).detail(slug)
+async def detail(slug: Slug, request: Request, refresh: bool = False):
+    return await source(request).detail(slug,**({"refresh":True} if refresh else {}))
 
 
 def movie_json(movie):

@@ -2,7 +2,14 @@
 
 Thiết kế trang phim theo `CLAUDE_PROMPT.md`, thêm landing và tài khoản theo `LANDING.md`, thay cho bản scroll-ruler trước. Source UI dùng CSS và `motion/react`, chạy FastAPI/PostgreSQL với adapter hai nhà cung cấp.
 
-## Cloudflare + Supabase — lớp triển khai mới
+## Cập nhật player, index kho và gợi ý
+
+- **105 frontend / 110 backend / 18 Workers tests passed**, PostgreSQL tạm riêng; production build, TypeScript và dry-run hai Workers thành công.
+- Đã xem trang chủ với metadata thật ở desktop 1440px và viewport 390px; phát thật `ke-tao-mua` tới 88,097977s, pause/đọc tiến độ và vào/ra fullscreen desktop. Không phải test Safari/iPhone thật.
+- iOS ưu tiên native HLS sạch, theo dõi fullscreen WebKit, buffer hữu hạn và recovery giữ vị trí. Kho dùng index listing/on-demand detail; trang chủ tuyển chọn phim mới/tên tuổi thật thay cho cập nhật cũ hay Top 10 local.
+- **Chưa xác minh lỗi 10 phút trên iPhone, chưa quét full catalog production hoặc triển khai cloud trong lượt này.** Chi tiết, screenshot và checklist: [PLAYBACK_CATALOG_RECOMMENDATIONS.md](PLAYBACK_CATALOG_RECOMMENDATIONS.md).
+
+## Cloudflare + Supabase — kiểm chứng ở lượt port trước
 
 - Không sửa file nào trong `frontend/` (kiểm tra bằng git diff). Giao diện/player/HLS/clock resume giữ nguyên source.
 - Frontend **84 tests / 17 files**; backend **97 tests**, PostgreSQL 17 thật, schema tách riêng; Worker **16 tests**, database tạm riêng. Không dùng Docker ở lượt này.

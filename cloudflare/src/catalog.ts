@@ -2,14 +2,9 @@ import type { Database } from './db';
 import { source, state } from './source';
 import type { Env, Row } from './types';
 import { listingParams } from './validation';
+import { card } from './cards';
 
 const types: Record<string,string> = { 'phim-le':'single','phim-bo':'series','hoat-hinh':'hoathinh','tv-shows':'tvshows' };
-const cardDefaults: Row = {
-  source_id:null, slug:'',name:'',origin_name:'',poster_url:'',thumb_url:'',year:null,quality:'',
-  episode_current:'',lang:'',type:'',category:[],country:[],time:'',trailer_url:'',rating:null,
-  rating_source:'',age_rating:'',tmdb_id:'',tmdb_type:'',tmdb_season:null,imdb_id:'',modified_at:'',rank:null,
-};
-const card = (payload: Row) => Object.fromEntries(Object.entries(cardDefaults).map(([k,v]) => [k,payload[k] ?? v]));
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, '\\$&');
 
 export async function listing(env: Env, db: Database, url: URL) {
@@ -47,7 +42,7 @@ export async function catalogs(env: Env, db: Database) {
   return { categories,countries };
 }
 export async function catalogStatus(db: Database) {
-  const active = await state(db); const checkpoint = await state(db,'sync');
+  const active = await state(db); const checkpoint = await state(db,'index') ?? await state(db,'sync');
   const runner = await state(db,'runner');
   const live = runner && Date.now()-runner.updated_at.getTime()<90000 ? runner.stats : {};
   const job = checkpoint ? { generation:checkpoint.generation,...checkpoint.stats } : {};
@@ -56,6 +51,7 @@ export async function catalogStatus(db: Database) {
     completed:live.completed ?? (job.nc_next ? job.nc_next-1 : 0),
     total:live.total ?? job.nc_pages ?? job.primary_pages ?? 0,error:live.error ?? null,ready:!!active,
     complete:!!active && (active.stats.complete ?? true),totalMovies:active?.stats.total ?? null,
-    addedMovies:active?.stats.added ?? 0,pendingPages:(job.pending_pages ?? []).length,
+    addedMovies:active?.stats.added ?? 0,metadataOnly:active?.stats.metadataOnly ?? false,
+    unclassified:active?.stats.unclassified ?? 0,pendingPages:(job.pending_pages ?? []).length,
     updatedAt:active?.updated_at?.toISOString() ?? null };
 }
