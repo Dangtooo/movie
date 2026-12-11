@@ -4,6 +4,8 @@ import asyncio
 import math
 import re
 import time
+import random
+import os
 from urllib.parse import quote, urljoin, urlparse
 
 import httpx
@@ -135,14 +137,24 @@ def normalize_detail(payload):
                        episodes=servers)
 
 
+class UpstreamError(HTTPException):
+    """Keep the existing public 503/Vietnamese text; preserve cause for the breaker."""
+    def __init__(self, detail, upstream_status=503, headers=None):
+        super().__init__(503, detail, headers=headers)
+        self.upstream_status = upstream_status
+
+
 class KKPhimClient:
     def __init__(self, base_url, transport=None):
         self.http = httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=httpx.Timeout(20, connect=8),
                                       follow_redirects=True, transport=transport,
-                                      headers={"Accept": "application/json"},
+                                      headers={"Accept": "application/json", "User-Agent": "Cinevo-Metadata/1.0 (metadata-only; respects Retry-After)"},
                                       limits=httpx.Limits(max_connections=8, max_keepalive_connections=6))
         self.requests = asyncio.Semaphore(6)
-        self.rate_interval = 0
+        self.rate_interval = max(0, float(os.getenv("KKPHIM_RATE_SECONDS", ".5"))) if transport is None else 0
+        self.source_guard = None
+        self.max_attempts = 2
+        self.request_count = 0
         self.rate_lock = asyncio.Lock()
         self.next_request = 0
         self.cache = {}
@@ -155,49 +167,62 @@ class KKPhimClient:
         cached = self.cache.get(key)
         if cached and cached[0] > time.monotonic():
             return cached[1]
-        try:
-            # At most one retry, only transient connection failures or 502/503/504.
-            for attempt in range(2):
-                try:
-                    async with self.requests:
+        for attempt in range(self.max_attempts):
+            if self.source_guard:
+                await asyncio.to_thread(self.source_guard.before)
+            response = None
+            error = None
+            try:
+                async with self.requests:
+                    async with self.rate_lock:
                         if self.rate_interval:
-                            async with self.rate_lock:
-                                await asyncio.sleep(max(0, self.next_request - time.monotonic()))
-                                self.next_request = time.monotonic() + self.rate_interval
-                        response = await self.http.get(path, params=params)
-                except (httpx.ConnectError, httpx.ConnectTimeout):
-                    if attempt:
-                        raise
-                    await asyncio.sleep(0.2)
-                    continue
-                if response.status_code in (502, 503, 504) and not attempt:
-                    await asyncio.sleep(0.2)
-                    continue
-                break
-            if response.status_code == 403:
-                raise HTTPException(503, "Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.")
-            if response.status_code == 429:
-                raise HTTPException(503, "Nguồn phim đang giới hạn yêu cầu. Vui lòng thử lại sau.",
-                                    headers={"Retry-After": response.headers.get("Retry-After", "30")})
-            if response.status_code == 404 and detail:
-                raise HTTPException(404, "Không tìm thấy phim.")
-            response.raise_for_status()
-            data = response.json()
-            if not isinstance(data, (dict, list)):
-                raise ValueError("Invalid JSON object")
-            if isinstance(data, dict) and (data.get("status") is False or data.get("status") == "error"):
-                if detail:
+                            await asyncio.sleep(max(0, self.next_request-time.monotonic()))
+                            self.next_request = time.monotonic()+self.rate_interval*random.uniform(1,1.3)
+                    self.request_count += 1
+                    response = await self.http.get(path, params=params)
+                if response.status_code == 403:
+                    raise UpstreamError("Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.",
+                                        403, {"Retry-After": response.headers["Retry-After"]} if "Retry-After" in response.headers else None)
+                if response.status_code == 429:
+                    raise UpstreamError("Nguồn phim đang giới hạn yêu cầu. Vui lòng thử lại sau.", 429,
+                                        {"Retry-After": response.headers.get("Retry-After","30")})
+                if response.status_code == 404 and detail:
+                    if self.source_guard:
+                        await asyncio.to_thread(self.source_guard.after)
                     raise HTTPException(404, "Không tìm thấy phim.")
-                raise ValueError("Upstream rejected request")
-        except (httpx.HTTPError, ValueError) as exc:
-            raise HTTPException(503, "Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.") from exc
-        if ttl:
-            if len(self.cache) > 256:
-                self.cache = {k: v for k, v in self.cache.items() if v[0] > time.monotonic()}
+                response.raise_for_status()
+                data = response.json()
+                if not isinstance(data,(dict,list)):
+                    raise ValueError("Invalid JSON object")
+                if isinstance(data,dict) and (data.get("status") is False or data.get("status") == "error"):
+                    if detail:
+                        if self.source_guard:
+                            await asyncio.to_thread(self.source_guard.after)
+                        raise HTTPException(404,"Không tìm thấy phim.")
+                    raise ValueError("Upstream rejected request")
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    raise
+                error = exc
+            except (httpx.HTTPError, ValueError) as exc:
+                error = UpstreamError("Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.",
+                                      response.status_code if response is not None and response.status_code >= 400 else 503)
+            if self.source_guard:
+                await asyncio.to_thread(self.source_guard.after,error)
+            if error:
+                # Ingest uses one physical attempt. Interactive legacy adapters keep
+                # one transient retry, but never retry a block/limit inside this loop.
+                if getattr(error,"upstream_status",503) in (502,503,504) and attempt+1 < self.max_attempts:
+                    await asyncio.sleep(.2)
+                    continue
+                raise error
+            if ttl:
                 if len(self.cache) > 256:
-                    self.cache.clear()
-            self.cache[key] = (time.monotonic() + ttl, data)
-        return data
+                    self.cache = {k:v for k,v in self.cache.items() if v[0] > time.monotonic()}
+                    if len(self.cache) > 256:
+                        self.cache.clear()
+                self.cache[key] = (time.monotonic()+ttl,data)
+            return data
 
     async def catalog(self, kind):
         raw = await self.get("/" + kind, ttl=300)

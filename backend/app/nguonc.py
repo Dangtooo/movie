@@ -99,7 +99,9 @@ def detail(payload, canonical=None):
 class NguonCClient(KKPhimClient):
     def __init__(self, base_url, transport=None):
         super().__init__(base_url, transport)
-        self.requests = asyncio.Semaphore(2)
+        self.requests = asyncio.Semaphore(1)
+        import os
+        self.rate_interval = max(0, float(os.getenv("NGUONC_RATE_SECONDS", "2"))) if transport is None else 0
         self.canonical = {}
 
     async def listing(self, page=1):
