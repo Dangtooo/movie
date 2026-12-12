@@ -3,6 +3,7 @@ import { source, state } from './source';
 import type { Env, Row } from './types';
 import { listingParams } from './validation';
 import { card } from './cards';
+import { detailCooldown as detailCooldownUntil } from './source-policy';
 
 const types: Record<string,string> = { 'phim-le':'single','phim-bo':'series','hoat-hinh':'hoathinh','tv-shows':'tvshows' };
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, '\\$&');
@@ -55,9 +56,10 @@ export async function catalogStatus(db: Database) {
     else cooldown[provider]={...row.stats,active:!!row.stats.cooldown_until&&Date.parse(row.stats.cooldown_until)>Date.now()};
   }
   const detailCooldown:Row={};
-  for(const row of await db.query("SELECT key,stats FROM catalog_state WHERE key IN ('source:edge-detail:kk','source:edge-detail:nc')")) {
+  for(const row of await db.query("SELECT key,stats,updated_at FROM catalog_state WHERE key IN ('source:edge-detail:kk','source:edge-detail:nc')")) {
     const provider=row.key.split(':').at(-1);
-    detailCooldown[provider]={...row.stats,active:!!row.stats.cooldown_until&&Date.parse(row.stats.cooldown_until)>Date.now()};
+    const until=detailCooldownUntil(row.stats,row.updated_at);
+    detailCooldown[provider]={...row.stats,effective_cooldown_until:until?new Date(until).toISOString():null,active:until>Date.now()};
   }
   const staged=Object.keys(providers).length>0 || !!(await state(db,'staged_seed'));
   return { ...job,catalogMode:active?.stats.catalogMode??'legacy',providers,cooldown,detailCooldown,

@@ -152,9 +152,10 @@ def normalize_detail(payload):
 
 class UpstreamError(HTTPException):
     """Keep the existing public 503/Vietnamese text; preserve cause for the breaker."""
-    def __init__(self, detail, upstream_status=503, headers=None):
+    def __init__(self, detail, upstream_status=503, headers=None, reason='http'):
         super().__init__(503, detail, headers=headers)
         self.upstream_status = upstream_status
+        self.reason = reason
 
 
 class KKPhimClient:
@@ -219,7 +220,8 @@ class KKPhimClient:
                 error = exc
             except (httpx.HTTPError, ValueError) as exc:
                 error = UpstreamError("Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.",
-                                      response.status_code if response is not None and response.status_code >= 400 else 503)
+                                      response.status_code if response is not None and response.status_code >= 400 else 503,
+                                      reason='transport' if response is None else 'invalid_response' if isinstance(exc,ValueError) else 'http')
             if self.source_guard and (error or not getattr(self,'_guard_operation_depth',0)):
                 await asyncio.to_thread(self.source_guard.after,error)
             if error:
