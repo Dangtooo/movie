@@ -101,7 +101,9 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
   it('preserves monotonic event order, newer backward seeks, source clocks and iframe measurements',async () => {
     const save=(version:number,position:number|null,duration?:number)=>request('/progress/phim-thu',{cookie:firstCookie,
       body:{server:detail.episodes[0].id,episode_slug:'1',event_version:version,position,duration}});
+    const before=sourceCalls.length;
     expect(await (await save(20,200,1000)).json()).toEqual({saved:true,event_version:20});
+    expect(sourceCalls.length).toBe(before); // initial player open reuses the authenticated GET
     expect(await (await save(19,600,1000)).json()).toEqual({saved:false,event_version:19});
     expect(await (await save(20,700,1000)).json()).toEqual({saved:false,event_version:20});
     expect(await (await save(21,100,1000)).json()).toEqual({saved:true,event_version:21});

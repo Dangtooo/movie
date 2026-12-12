@@ -25,7 +25,8 @@ export function Poster({ src, alt, className = '', eager = false, ...props }) {
     {!loaded && <div className="image-shimmer" aria-hidden="true"/>}<img src={eager || near ? failed || !src ? '/placeholder.svg' : src : undefined} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => { if (!failed) setFailed(true); else setLoaded(true); }} {...props}/>
   </div>;
 }
-export function State({ loading, error, retry, empty = 'Không có phim', count = 6 }) {
+export function State({ loading, error, retry, waiting, empty = 'Không có phim', count = 6 }) {
+  if (waiting) return <div className="state" role="status">{waiting}</div>;
   if (loading) return <div className="skeleton-grid" role="status" data-loading aria-label="Đang tải">{Array.from({ length:count }, (_,i) => <div className="image-shimmer skeleton-card" key={i}/>)}</div>;
   if (error) return <div className="state" role="alert"><p>{error}</p>{retry && <button className="button secondary" onClick={retry}>Thử lại</button>}</div>;
   return <p className="empty-state">{empty}</p>;

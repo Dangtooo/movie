@@ -45,8 +45,8 @@ function Contents({ selected }) {
         </div>
         <section className="detail-story" aria-label="Nội dung phim">
           <h3>Nội dung phim</h3>
-          {resource.loading && !movie.content && <p className="muted" role="status">Đang tải thông tin…</p>}
-          {resource.error && <State error={resource.error} retry={resource.retry}/>}
+          {resource.loading && !resource.waiting && !movie.content && <p className="muted" role="status">Đang tải thông tin…</p>}
+          {(resource.error || resource.waiting) && <State {...resource}/>}
           <p className="detail-overview">{movie.content || (!resource.loading && !resource.error ? 'Nguồn chưa có mô tả cho phim này.' : '')}</p>
         </section>
         <dl className="detail-facts">

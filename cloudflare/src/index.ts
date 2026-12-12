@@ -71,7 +71,27 @@ app.get('/api/movies/:slug/images',async c => {
   return c.json(location && location.provider !== 'kk' ? { backdrops:[] }
     : await source(c.env,{ operation:'artwork',slug:location?.source_slug ?? id }));
 });
-app.get('/api/movies/:slug',async c => c.json(await detail(c.env,c.get('db'),slug(c.req.param('slug')),c.req.query('refresh')==='1')));
+// The player immediately posts "opened". Reuse only validated identifiers and
+// names from this profile's recent response, never links, cookies or playback data.
+// An isolate change/eviction just falls back to the ordinary provider validation.
+const recentDetails=new Map<string,{until:number;movie:Record<string,any>;names:Map<string,string>}>();
+app.get('/api/movies/:slug',async c => {
+  const id=slug(c.req.param('slug'));
+  const movie=await detail(c.env,c.get('db'),id,c.req.query('refresh')==='1');
+  const key=JSON.stringify([c.get('account')!.profile_id,id]);
+  const names=new Map<string,string>();
+  for(const server of movie.episodes??[]) {
+    for(const episode of server.server_data??[]) {
+      if(names.size>=256)break;
+      if(episode.link_m3u8||episode.link_embed)names.set(JSON.stringify([server.id,episode.slug]),episode.name);
+    }
+  }
+  for(const [k,v] of recentDetails)if(v.until<=Date.now())recentDetails.delete(k);
+  recentDetails.delete(key);
+  if(recentDetails.size>=32)recentDetails.delete(recentDetails.keys().next().value!);
+  recentDetails.set(key,{until:Date.now()+60000,movie:{...movieJson(movie),source_id:movie.source_id},names});
+  return c.json(movie);
+});
 app.get('/api/favorites',async c => {
   const rows = await c.get('db').query(`SELECT m.* FROM movies m JOIN favorites f ON f.movie_id=m.id
     WHERE f.profile_id=$1 ORDER BY f.created_at DESC`,[c.get('account')!.profile_id]);
@@ -105,13 +125,17 @@ app.get('/api/library/:slug',async c => {
 app.post('/api/progress/:slug',async c => {
   const db = c.get('db'); const id = slug(c.req.param('slug'));
   const body = await source(c.env,{ operation:'progress_input',params:await jsonBody(c.req.raw) });
-  // Only an already validated row belonging to THIS account/movie/server/episode
-  // can skip provider validation. New episodes still require real source metadata.
+  // Only the identical profile/movie/server/episode may reuse a validation.
   const known=(await db.query(`SELECT m.*,w.episode_name FROM movies m JOIN watch_progress w ON w.movie_id=m.id
     WHERE w.profile_id=$1 AND m.slug=$2 AND w.server=$3 AND w.episode_slug=$4 LIMIT 1`,
     [c.get('account')!.profile_id,id,body.server,body.episode_slug]))[0];
   let movie=known,episode:any=known?{name:known.episode_name}:undefined;
-  if(!known) {
+  const recent=recentDetails.get(JSON.stringify([c.get('account')!.profile_id,id]));
+  const name=recent && recent.until>Date.now()?recent.names.get(JSON.stringify([body.server,body.episode_slug])):undefined;
+  if(!known && name!==undefined) {
+    movie=recent!.movie;
+    episode={name};
+  } else if(!known) {
     movie=await detail(c.env,db,id);
     const server=movie.episodes.find((s:any)=>s.id===body.server);
     episode=server?.server_data.find((e:any)=>e.slug===body.episode_slug);
