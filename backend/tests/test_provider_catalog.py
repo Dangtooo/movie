@@ -86,6 +86,17 @@ def test_nc_self_duplicates_have_stable_representative_and_keep_aliases(database
     assert CatalogStore(factory).lookup(public_id(b))['source_slug']=='nc-b'
 
 
+def test_batch_does_not_merge_conflicting_ids_through_a_hidden_title(database):
+    factory=sessionmaker(database)
+    with factory.begin() as db:
+        for movie in (card('a','Shared',tmdb_id='1'),card('b','Shared'),
+                      card('c','Shared',tmdb_id='2'),card('d','Shared',tmdb_id='2')):
+            stage_card(db,'nc',movie,datetime.now(timezone.utc))
+    assert deduplicate(factory,all=True)['duplicates']==2
+    with factory() as db:
+        assert set(db.scalars(select(SourceItem.slug).where(SourceItem.status=='included')))=={'a','c'}
+
+
 def test_source_discovery_api_is_disabled_even_with_configured_key(members,monkeypatch):
     first,_,_=members
     monkeypatch.setattr(settings,'tmdb_key','unused-secret')

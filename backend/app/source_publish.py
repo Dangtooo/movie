@@ -65,7 +65,7 @@ def stats(factory,generation):
         categories,countries={},{}
         unclassified=0
         for payload in db.scalars(select(CatalogEntry.payload).where(CatalogEntry.generation==generation,
-                CatalogEntry.included.is_(True))).yield_per(BATCH):
+                CatalogEntry.included.is_(True)).execution_options(yield_per=BATCH)):
             unclassified+=bool(payload.get('_index_partial') or payload.get('_index_unclassified'))
             for field,target in [('category',categories),('country',countries)]:
                 for tag in payload.get(field,[]):
@@ -113,7 +113,7 @@ def publish(factory):
                 stmt=insert_for(db,CatalogEntry).values(batch)
                 db.execute(stmt.on_conflict_do_update(index_elements=['generation','provider','source_slug'],
                     set_={k:stmt.excluded[k] for k in batch[0] if k not in ('generation','provider','source_slug','public_slug')}))
-                db.execute(update(SourceItem).where(tuple_(SourceItem.provider,SourceItem.slug).in_(
+                db.execute(update(SourceItem).where(SourceItem.dirty.is_(True),tuple_(SourceItem.provider,SourceItem.slug).in_(
                     [(v['provider'],v['source_slug']) for v in batch])).values(dirty=False))
     result=stats(factory,generation)
     with factory() as db,db.begin():
