@@ -6,8 +6,6 @@ import { useFavorites } from './FavoritesContext';
 import { useDetailModal } from './ModalContext';
 import { useMovie } from './useMovie';
 import { watchUrl } from './playback';
-import Trailer from './Trailer';
-import { youtubeId } from './media';
 
 export function useNear(ref, margin = '600px') {
   const [near, setNear] = useState(false);
@@ -49,29 +47,27 @@ export function Meta({ movie, genres = true }) {
 }
 export function MovieCard({ movie, index = 0, rank, compact = false, onHover }) {
   const card = useRef(null), timers = useRef([]), modal = useDetailModal(), navigate = useNavigate(), reduced = useReducedMotion();
-  const [preview, setPreview] = useState(false), [video, setVideo] = useState(false), [origin, setOrigin] = useState('center');
+  const [preview, setPreview] = useState(false), [origin, setOrigin] = useState('center');
   const detail = useMovie(movie.slug, preview);
   const full = detail.data || movie;
   const clear = () => { timers.current.forEach(clearTimeout); timers.current = []; };
-  const stop = () => { clear(); setPreview(false); setVideo(false); onHover?.(null); };
+  const stop = () => { clear(); setPreview(false); onHover?.(null); };
   useEffect(() => () => clear(), []);
   function start() {
     if (compact || !matchMedia('(hover: hover) and (pointer: fine)').matches || modal.selected) return;
     clear(); const box = card.current.getBoundingClientRect();
     setOrigin(box.left < 120 ? 'left' : box.right > innerWidth - 120 ? 'right' : 'center');
     timers.current.push(setTimeout(() => { setPreview(true); onHover?.(index); }, 400));
-    timers.current.push(setTimeout(() => { if (!reduced) setVideo(true); }, 1200));
   }
   function open() { stop(); modal.open(full, card.current); }
   function play() { stop(); navigate(movie.progress ? watchUrl(movie.slug, movie.progress.server, movie.progress.episode_slug) : '/watch/' + encodeURIComponent(movie.slug),{state:{autoplay:true}}); }
   return <motion.article ref={card} className={'movie-card ' + (rank ? 'rank-card ' : '') + (preview ? 'preview-active ' : '')} style={{ transformOrigin:origin + ' center', zIndex:preview ? 12 : 1 }}
-    animate={{ scale:preview && !reduced ? 1.35 : 1 }} transition={{ duration:reduced ? .15 : .3, ease:[.22,1,.36,1] }} onMouseEnter={start} onMouseLeave={stop} onFocus={e => { if (e.target === card.current.querySelector('.card-trigger')) start(); }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) stop(); }}>
+    animate={{ scale:preview && !reduced ? 1.06 : 1 }} transition={{ duration:reduced ? .15 : .3, ease:[.22,1,.36,1] }} onMouseEnter={start} onMouseLeave={stop} onFocus={e => { if (e.target === card.current.querySelector('.card-trigger')) start(); }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) stop(); }}>
     {rank && <span className="rank-number" aria-label={'Hạng ' + rank}>{rank}</span>}
     <button className="card-trigger" onClick={open} aria-label={'Thông tin khác: ' + movie.name}>
-      <Poster src={rank ? movie.poster_url : movie.thumb_url || movie.poster_url} alt={movie.name}/><span className="card-title">{movie.name}</span>
+      <Poster src={movie.poster_url || movie.thumb_url} className="portrait-poster" alt={movie.name}/><span className="card-title">{movie.name}</span>
       {movie.progress?.duration > 0 && <span className="red-progress"><i style={{ width:Math.min(100, movie.progress.position / movie.progress.duration * 100) + '%' }}/></span>}
     </button>
-    {preview && video && youtubeId(full.trailer_url) && <div className="card-trailer" aria-hidden="true"><Trailer url={full.trailer_url} onUnavailable={() => setVideo(false)}/></div>}
     <AnimatePresence>{preview && <motion.div className="preview-panel" initial={{ opacity:0, y:-8 }} animate={{ opacity:1, y:0 }} exit={{ opacity:0, y:-8 }} transition={{ duration:.3 }}>
       <div className="preview-actions"><button className="round-button play-round" aria-label={'Phát ' + movie.name} onClick={play}><Play size={19} fill="currentColor"/></button><ListButton movie={full}/><LikeButton movie={full}/><button className="round-button more-button" aria-label={'Thông tin khác: ' + movie.name} onClick={open}><ChevronDown size={20}/></button></div>
       <Meta movie={full} genres={false}/><div className="preview-genres">{full.category?.slice(0,3).map(g => <span key={g.slug}>{g.name}</span>)}</div>
