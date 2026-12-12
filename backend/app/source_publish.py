@@ -110,10 +110,9 @@ def publish(factory):
             with factory() as db,db.begin():
                 active=db.scalar(select(CatalogState).where(CatalogState.key=='active').with_for_update())
                 if active.generation!=generation:raise RuntimeError('Active catalog changed')
-                for item in batch:
-                    stmt=insert_for(db,CatalogEntry).values(**item)
-                    db.execute(stmt.on_conflict_do_update(index_elements=['generation','provider','source_slug'],
-                        set_={k:v for k,v in item.items() if k not in ('generation','provider','source_slug','public_slug')}))
+                stmt=insert_for(db,CatalogEntry).values(batch)
+                db.execute(stmt.on_conflict_do_update(index_elements=['generation','provider','source_slug'],
+                    set_={k:stmt.excluded[k] for k in batch[0] if k not in ('generation','provider','source_slug','public_slug')}))
                 db.execute(update(SourceItem).where(tuple_(SourceItem.provider,SourceItem.slug).in_(
                     [(v['provider'],v['source_slug']) for v in batch])).values(dirty=False))
     result=stats(factory,generation)

@@ -22,6 +22,7 @@ jobs:
       CATALOG_AUTOSYNC: 'false'
       CATALOG_INGEST_IN_WEB: 'false'
       PYTHONIOENCODING: utf-8
+      PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,4 +39,4 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m alembic upgrade head
       - name: Ingest both providers in parallel, deduplicate offline and publish
-        run: python -m scripts.sync_edge --attempts 3
+        run: python -u -m scripts.sync_edge --attempts 3

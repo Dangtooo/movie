@@ -41,7 +41,10 @@ async def run(attempts=3):
             # Do not overwrite another runner's marker while waiting for the advisory lock.
             if service.sync_status.get("syncing"):
                 try:
-                    await asyncio.to_thread(heartbeat, owner, dict(service.sync_status))
+                    status=dict(service.sync_status)
+                    log.info('Catalog heartbeat phase=%s completed=%s total=%s',
+                        status.get('phase'),status.get('completed',0),status.get('total',0))
+                    await asyncio.to_thread(heartbeat, owner, status)
                 except Exception:
                     log.warning("Runner heartbeat unavailable; importer checkpoints remain authoritative.")
             await asyncio.sleep(15)

@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import logging
 import uuid
-from sqlalchemy import select, update, delete, func
+from sqlalchemy import select, update, delete, func, case
 from .config import settings
 from .db import SourceItem, SourceTitle, CatalogState, CatalogEntry, insert_for, now
 from .identity import normalized_identity, title_keys
@@ -62,9 +62,56 @@ def stage_card(db, provider, movie, seen_at, *, force=False):
     return True
 
 
+def stage_cards(db, provider, movies, seen_at, *, missing_only=False, unlisted=()):
+    """A bounded page: one lookup + bulk writes, never a DB roundtrip per movie.
+
+    Single-record stage_card remains available for explicit detail enrichment.
+    Caller owns the page transaction and the shared catalog lock.
+    """
+    cards={m.slug:MovieCard(**m.model_dump()) for m in movies}
+    if len(cards)>BATCH:raise ValueError('Staging batch exceeds bounded page size')
+    if not cards:return 0
+    t=SourceItem.__table__
+    existing={r['slug']:r for r in db.execute(select(t).where(
+        t.c.provider==provider,t.c.slug.in_(cards))).mappings()}
+    writes=[];titles=[];seen=[];restored=0;absent=set(unlisted)
+    for slug,card in cards.items():
+        old=existing.get(slug)
+        if old and missing_only:continue
+        modified=timestamp(card.modified_at);payload=card.model_dump(exclude_defaults=True)
+        if old and utc(old['modified'])==modified and (modified is not None or old['payload']==payload):
+            seen.append(slug);restored+=not old['present']
+            continue
+        writes.append(dict(provider=provider,slug=slug,modified=modified,payload=payload,
+            **normalized_identity(card),status='included' if provider=='kk' else 'pending',
+            matched_to=None,match_method=None,first_seen=seen_at,last_seen=seen_at,
+            present=slug not in absent,dirty=True,detail_attempted_at=None,
+            tmdb_status='pending',tmdb_checked_at=None))
+        titles.extend({'provider':provider,'slug':slug,'title':title} for title in title_keys(card))
+    if seen:
+        db.execute(update(t).where(t.c.provider==provider,t.c.slug.in_(seen)).values(
+            last_seen=seen_at,present=True,dirty=case((t.c.present.is_(False),True),else_=t.c.dirty)))
+    if writes:
+        stmt=insert_for(db,SourceItem).values(writes)
+        if missing_only:
+            inserted=set(db.scalars(stmt.on_conflict_do_nothing(
+                index_elements=['provider','slug']).returning(SourceItem.slug)))
+            titles=[v for v in titles if v['slug'] in inserted]
+            written=len(inserted)
+        else:
+            db.execute(stmt.on_conflict_do_update(index_elements=['provider','slug'],
+                set_={k:stmt.excluded[k] for k in writes[0] if k not in ('provider','slug','first_seen')}))
+            db.execute(delete(SourceTitle).where(SourceTitle.provider==provider,
+                SourceTitle.slug.in_([v['slug'] for v in writes])))
+            written=len(writes)
+        if titles:db.execute(SourceTitle.__table__.insert(),titles)
+    else:written=0
+    return written+restored
+
+
 def commit_page(factory, provider, listing, job, at, hide_before=None):
     with factory() as db, db.begin():
-        changed = sum(stage_card(db, provider, movie, at) for movie in listing.items)
+        changed = stage_cards(db,provider,listing.items,at)
         if provider=='kk' and changed:
             db.execute(update(SourceItem).where(SourceItem.provider=='nc', SourceItem.status!='pending').values(status='pending'))
         if hide_before:
@@ -73,7 +120,10 @@ def commit_page(factory, provider, listing, job, at, hide_before=None):
             db.execute(update(SourceItem).where(SourceItem.provider==provider,
                 SourceItem.last_seen < hide_before, SourceItem.present.is_(True)).values(present=False,dirty=True))
         save_checkpoint(db, provider, job)
-        return changed
+    if job.get('pages_this_run',0)==1 or job.get('pages_this_run',0)%25==0 or job.get('phase')=='idle':
+        log.info('Ingest checkpoint provider=%s phase=%s next_page=%s total_pages=%s changed=%s',
+            provider,job.get('phase'),job.get('next_page'),job.get('total_pages'),changed)
+    return changed
 
 
 def check_order(items, previous=None):
@@ -109,6 +159,8 @@ async def ingest_provider(client, factory, provider, *, full=False, due_only=Fal
                    ordered=True, pages_this_run=0, source_total_at_start=None, pagination_drift=False)
         with factory() as db, db.begin():
             save_checkpoint(db, provider, job)
+    log.info('Ingest start provider=%s phase=%s next_page=%s total_pages=%s',
+        provider,job.get('phase'),job.get('next_page'),job.get('total_pages'))
     before = guard.state().get('requests_total',0)
     walked = 0
     try:
@@ -187,36 +239,65 @@ async def ingest_provider(client, factory, provider, *, full=False, due_only=Fal
         log.info('Staged ingest provider=%s phase=%s requests=%s next_page=%s',provider,job.get('phase'),count,job.get('next_page'))
 
 
-def seed_legacy(factory):
-    """One-time streaming import of the existing active read model; never resets it.
+def seed_legacy(factory, progress=None):
+    """Resume legacy copy in bounded BULK transactions, without replacing staging.
 
-    This is not proof of a completed crawl. Backfill checkpoints still start normally.
+    Progress cursor and inserted metadata commit together. Old partial seeds with
+    no progress marker are safely revisited in bulk; existing source rows win.
+    This does not pretend that a live provider backfill has completed.
     """
     with factory() as db:
-        if db.get(CatalogState,'staged_seed'):
-            return
-        active = db.get(CatalogState,'active')
-        if active is None:
-            return
-        generation = active.generation
-        legacy_complete = bool(active.stats.get('complete'))
+        if db.get(CatalogState,'staged_seed'):return
+        active=db.get(CatalogState,'active')
+        if active is None:return
+        generation=active.generation
+        legacy_complete=bool(active.stats.get('complete'))
+        saved=db.get(CatalogState,'seed:progress')
+        stats=deepcopy(saved.stats) if saved and saved.generation==generation else {
+            'phase':'seeding-staging','cursors':{},'processed':{},'inserted':0}
+        totals=dict(db.execute(select(CatalogEntry.provider,func.count()).where(
+            CatalogEntry.generation==generation).group_by(CatalogEntry.provider)).all())
+    stats.update(total=sum(totals.values()),phase='seeding-staging')
+    def report():
+        values={**stats,'completed':sum(stats['processed'].values())}
+        if progress:progress(values)
+        return values
+    def save(db):
+        values={**stats,'completed':sum(stats['processed'].values())}
+        stmt=insert_for(db,CatalogState).values(key='seed:progress',generation=generation,
+            stats=values,updated_at=now())
+        db.execute(stmt.on_conflict_do_update(index_elements=['key'],
+            set_={'generation':generation,'stats':values,'updated_at':now()}))
+    log.info('Seed start completed=%s total=%s; existing staging is retained',
+        sum(stats['processed'].values()),stats['total'])
+    report()
     for provider in ('kk','nc'):
-        cursor = ''
+        cursor=stats['cursors'].get(provider,'')
         while True:
             with factory() as db:
-                rows = db.execute(select(CatalogEntry.source_slug,CatalogEntry.payload).where(
-                    CatalogEntry.generation==generation, CatalogEntry.provider==provider,
+                rows=db.execute(select(CatalogEntry.source_slug,CatalogEntry.payload).where(
+                    CatalogEntry.generation==generation,CatalogEntry.provider==provider,
                     CatalogEntry.source_slug>cursor).order_by(CatalogEntry.source_slug).limit(BATCH)).all()
-            if not rows:
-                break
-            with factory() as db, db.begin():
-                for slug,payload in rows:
-                    if db.get(SourceItem,(provider,slug)) is None:
-                        stage_card(db,provider,MovieCard(**{**payload,'slug':slug}),now())
-                        if payload.get('_import_status')=='unlisted':
-                            db.get(SourceItem,(provider,slug)).present=False
-                if provider=='kk':
-                    db.execute(update(SourceItem).where(SourceItem.provider=='nc', SourceItem.status!='pending').values(status='pending'))
-            cursor = rows[-1][0]
-    with factory() as db, db.begin():
-        db.add(CatalogState(key='staged_seed',generation=generation,stats={'done':True,'legacy_complete':legacy_complete}))
+            if not rows:break
+            cards=[MovieCard(**{**payload,'slug':slug}) for slug,payload in rows]
+            unlisted=[slug for slug,payload in rows if payload.get('_import_status')=='unlisted']
+            with factory() as db,db.begin():
+                inserted=stage_cards(db,provider,cards,now(),missing_only=True,unlisted=unlisted)
+                if provider=='kk' and inserted:
+                    db.execute(update(SourceItem).where(SourceItem.provider=='nc',
+                        SourceItem.status!='pending').values(status='pending'))
+                cursor=rows[-1][0]
+                stats['cursors'][provider]=cursor
+                stats['processed'][provider]=stats['processed'].get(provider,0)+len(rows)
+                stats.update(provider=provider,inserted=stats['inserted']+inserted)
+                save(db)
+            report()
+            # Log committed counts, not URLs, payloads, slugs, SQL or credentials.
+            log.info('Seed checkpoint provider=%s completed=%s/%s batch_inserted=%s',
+                provider,sum(stats['processed'].values()),stats['total'],inserted)
+    with factory() as db,db.begin():
+        stats['phase']='seed-complete';stats['done']=True
+        save(db)
+        db.add(CatalogState(key='staged_seed',generation=generation,
+            stats={'done':True,'legacy_complete':legacy_complete}))
+    log.info('Seed complete records=%s newly_inserted=%s',sum(stats['processed'].values()),stats['inserted'])

@@ -17,6 +17,8 @@ def pipeline_status(service):
     active=service.store.state()
     with factory() as db:
         staged=db.get(CatalogState,'staged_seed')
+        seed=db.get(CatalogState,'seed:progress')
+        seed_stats=seed.stats if seed else {}
         jobs={p:checkpoint(factory,p) for p in ('kk','nc')}
         policies={p:SourceGuard(factory,p).state() for p in ('kk','nc')}
         has_jobs=bool(staged or any(jobs.values()))
@@ -38,16 +40,20 @@ def pipeline_status(service):
         'metadataOnly':stats.get('metadataOnly',False),'unclassified':stats.get('unclassified',0),
         'pendingPages':sum(j.get('phase') in ('backfill','patch','delta') for j in jobs.values()) if has_jobs else len(old_job.get('pending_pages',[])),
         'updatedAt':active['updated_at'].isoformat() if active else None,
-        'catalogMode':stats.get('catalogMode','legacy'),'providers':jobs,'cooldown':cooldown,
+        'catalogMode':stats.get('catalogMode','legacy'),'providers':jobs,'cooldown':cooldown,'seed':seed_stats,
         **counts,'sourceDuplicates':counts['duplicates'],'duplicates':stats.get('duplicates',counts['duplicates']),'tmdb':{'enabled':False},'tmdbConfigured':False,
         'publication':readiness(factory) if has_jobs else {}}
 
 
 async def cycle(service):
     factory=service.store.factory
-    await asyncio.to_thread(seed_legacy,factory)
+    service.sync_status.update(phase='seeding-staging',completed=0,total=0)
+    log.info('Catalog phase=seeding-staging')
+    def seed_progress(values):
+        service.sync_status.update(phase='seeding-staging',completed=values['completed'],total=values['total'])
+    await asyncio.to_thread(seed_legacy,factory,seed_progress)
     outcomes={}
-    service.sync_status.update(phase='ingesting-sources')
+    service.sync_status.update(phase='ingesting-sources',completed=0,total=0)
     async def ingest_one(provider,client):
         try:
             outcomes[provider]=await ingest_provider(client,factory,provider,due_only=True)
@@ -62,8 +68,10 @@ async def cycle(service):
     # Each provider is sequential and independently paced; the two providers run together.
     await asyncio.gather(ingest_one('kk',service.primary),ingest_one('nc',service.secondary))
     service.sync_status.update(phase='dedup')
+    log.info('Catalog phase=dedup')
     await asyncio.to_thread(deduplicate,factory,all=True)
     service.sync_status.update(phase='publishing')
+    log.info('Catalog phase=publishing')
     result=await asyncio.to_thread(publish,factory)
     # Homepage refresh uses the published database, not 20 extra provider requests.
     if service.store.state():
@@ -73,4 +81,5 @@ async def cycle(service):
                 return await asyncio.to_thread(service.store.listing,**kwargs)
         await refresh_home(DatabaseSource(),service.store)
     service.sync_status.update(phase='idle')
+    log.info('Catalog cycle complete mode=%s total=%s',result.get('catalogMode'),result.get('total'))
     return {**result,'ingest':outcomes}
