@@ -64,7 +64,7 @@ async def run(limit,max_mib):
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--limit',type=int,default=100,help='Maximum titles per provider (1–1000)')
-    parser.add_argument('--max-mib',type=int,default=440)
+    parser.add_argument('--max-mib',type=int,default=settings.movie_info_max_mib)
     args=parser.parse_args()
     if not 1<=args.limit<=1000 or args.max_mib<1:parser.error('Invalid limit or size')
     logging.getLogger('httpx').setLevel(logging.WARNING)

@@ -27,4 +27,4 @@ where e.included group by e.provider;
 select pg_size_pretty(pg_database_size(current_database()));
 ```
 
-Docker: `docker compose exec backend python -u -m scripts.enrich_info --limit 25`. Với DB local lớn hơn 440 MiB có thể chọn `--max-mib` phù hợp dung lượng máy; không tự ý nâng giới hạn trên cloud. Kiểm thử Docker thực tế: mở Phi Vụ Động Trời 2 có mô tả từ DB và không gọi API nguồn, bấm Xem nhận HTTP 200 từ KK và video tiến qua giây 13; Kẻ Chủ Mưu có HTTP 200 từ NguonC và iframe, chưa xác minh phát trong iframe. Không phải kiểm thử sau deploy production.
+Docker: `docker compose exec backend python -u -m scripts.enrich_info --limit 25`. Compose local đặt `MOVIE_INFO_MAX_MIB=1024` mặc định cho cả CLI và lần lưu thông tin khi xem. Có thể chọn `--max-mib` phù hợp dung lượng máy; GitHub Actions và Worker vẫn giữ ngưỡng 440 MiB. Actions không ghi vào Docker. Kiểm thử Docker thực tế: mở Phi Vụ Động Trời 2 có mô tả từ DB và không gọi API nguồn, bấm Xem nhận HTTP 200 từ KK và video tiến qua giây 13; Kẻ Chủ Mưu có HTTP 200 từ NguonC và iframe, chưa xác minh phát trong iframe. Không phải kiểm thử sau deploy production.

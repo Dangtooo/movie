@@ -48,7 +48,8 @@ def remember_verified(db,detail):
     if not entry or db.get(Cache,(NAMESPACE,entry.provider,entry.source_slug)):return
     if db.bind.dialect.name=='postgresql':
         from sqlalchemy import text
-        if db.scalar(text('SELECT pg_database_size(current_database())'))>=440*1024**2:return
+        from .config import settings
+        if db.scalar(text('SELECT pg_database_size(current_database())'))>=settings.movie_info_max_mib*1024**2:return
     stmt=insert_for(db,Cache).values(generation=NAMESPACE,provider=entry.provider,
         cache_key=entry.source_slug,payload={**metadata(detail,entry.payload),'ready':True},updated_at=now())
     db.execute(stmt.on_conflict_do_nothing(index_elements=['generation','provider','cache_key']))
