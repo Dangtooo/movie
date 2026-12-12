@@ -163,6 +163,31 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
     await db.query("INSERT INTO catalog_state(key,generation,updated_at,stats) VALUES('home',$1,now(),$2)",[crypto.randomUUID(),snapshot]);
     expect(await (await request('/recommendations',{cookie:firstCookie})).json()).toEqual(snapshot);
   });
+  it('reads detail and hero metadata only from DB, preserving hidden NC routing without playback URLs',async()=>{
+    const id='film-ffffffffffffffffffffffff',before=sourceCalls.length;
+    expect((await request('/movies/'+id+'/info')).status).toBe(401);
+    const read=async()=>await (await request('/movies/'+id+'/info',{cookie:firstCookie})).json() as any;
+    expect(await read()).toMatchObject({provider:'nc',sourceSlug:'duplicate',slug:id,infoReady:false});
+    await db.query(`INSERT INTO catalog_cache(generation,provider,cache_key,payload,updated_at)
+      VALUES('movie-info-v1','nc','duplicate',$1,now()),('movie-info-v1','kk','mua-dem',$1,now())`,
+      [{ready:true,content:'Story',actor:['A'],episodes:[{unsafe:true}],backdrops:[{url:'https://images.test/bg.jpg'}]}]);
+    const info=await read();expect(info).toMatchObject({content:'Story',actor:['A'],infoReady:true});
+    expect(info).not.toHaveProperty('episodes');expect(info).not.toHaveProperty('backdrops');
+    await db.query(`UPDATE catalog_state SET stats=$1 WHERE key='home'`,[{ready:true,hero:[{slug:'mua-dem'}]}]);
+    const home=await (await request('/recommendations',{cookie:firstCookie})).json() as any;
+    expect(home.hero[0].backdrops).toHaveLength(1);expect(home.hero[0]).not.toHaveProperty('episodes');
+    expect((await request('/movies/missing/info',{cookie:firstCookie})).status).toBe(404);
+    expect(sourceCalls.length).toBe(before);
+  });
+  it('persists only trusted descriptive fields from first progress validation',async()=>{
+    const body={server:detail.episodes[0].id,episode_slug:'1',event_version:200};
+    expect((await request('/progress/phim-co',{cookie:firstCookie,body})).status).toBe(200);
+    const info=await (await request('/movies/phim-co/info',{cookie:firstCookie})).json();
+    expect(info).toMatchObject({infoReady:true,content:'Nội dung phim'});
+    const row=(await db.query("SELECT payload FROM catalog_cache WHERE generation='movie-info-v1' AND cache_key='phim-co'")).rows[0];
+    expect(row.payload).not.toHaveProperty('episodes');
+    expect(JSON.stringify(row.payload)).not.toContain('cdn.test');
+  });
   it('refreshes episode metadata on watch and lazily enriches a supplemental card only once',async()=>{
     await request('/movies/phim-thu?refresh=1',{cookie:firstCookie});
     expect(sourceCalls.at(-1)).toMatchObject({slug:'phim-thu',refresh:true});

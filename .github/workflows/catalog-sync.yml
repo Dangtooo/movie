@@ -1,6 +1,15 @@
 name: Cinevo catalog refresh
 on:
   workflow_dispatch:
+    inputs:
+      metadata_only:
+        description: 'Only enrich missing or changed movie information'
+        type: boolean
+        default: false
+      info_limit:
+        description: 'Maximum titles per provider (1-1000)'
+        type: number
+        default: 100
   schedule:
     - cron: '17 */6 * * *'
 permissions:
@@ -39,4 +48,9 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m alembic upgrade head
       - name: Ingest both providers in parallel, deduplicate offline and publish
+        if: ${{ !inputs.metadata_only }}
         run: python -u -m scripts.sync_edge --attempts 3
+      - name: Enrich public movie information (bounded, no playback URLs)
+        env:
+          INFO_LIMIT: ${{ inputs.info_limit || 100 }}
+        run: python -u -m scripts.enrich_info --limit "$INFO_LIMIT" --max-mib 440
