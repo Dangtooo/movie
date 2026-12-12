@@ -4,7 +4,8 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Check, ChevronDown, Play, Plus, ThumbsUp } from 'lucide-react';
 import { useFavorites } from './FavoritesContext';
 import { useDetailModal } from './ModalContext';
-import { watchUrl } from './playback';
+import { rememberRoute } from './liveCatalog';
+import { playPath, watchUrl } from './playback';
 
 export function useNear(ref, margin = '600px') {
   const [near, setNear] = useState(false);
@@ -59,8 +60,8 @@ export function MovieCard({ movie, index = 0, rank, compact = false, onHover }) 
     setOrigin(box.left < 120 ? 'left' : box.right > innerWidth - 120 ? 'right' : 'center');
     timers.current.push(setTimeout(() => { setPreview(true); onHover?.(index); }, 400));
   }
-  function open() { stop(); modal.open(full, card.current); }
-  function play() { stop(); navigate(movie.progress ? watchUrl(movie.slug, movie.progress.server, movie.progress.episode_slug) : '/watch/' + encodeURIComponent(movie.slug),{state:{autoplay:true}}); }
+  function open() { stop(); rememberRoute(movie);modal.open(full, card.current); }
+  function play() { stop(); rememberRoute(movie);navigate(movie.progress ? watchUrl(movie.slug, movie.progress.server, movie.progress.episode_slug) : playPath(movie.slug),{state:{autoplay:true}}); }
   return <motion.article ref={card} className={'movie-card ' + (rank ? 'rank-card ' : '') + (preview ? 'preview-active ' : '')} style={{ transformOrigin:origin + ' center', zIndex:preview ? 12 : 1 }}
     animate={{ scale:preview && !reduced ? 1.06 : 1 }} transition={{ duration:reduced ? .15 : .3, ease:[.22,1,.36,1] }} onMouseEnter={start} onMouseLeave={stop} onFocus={e => { if (e.target === card.current.querySelector('.card-trigger')) start(); }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) stop(); }}>
     {rank && <span className="rank-number" aria-label={'Hạng ' + rank}>{rank}</span>}

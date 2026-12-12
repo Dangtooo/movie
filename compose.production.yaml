@@ -1,4 +1,4 @@
-name: cinevo
+name: cinevo-lite
 
 services:
   db:
@@ -9,7 +9,7 @@ services:
       POSTGRES_USER: movie
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
     volumes:
-      - movie_data:/var/lib/postgresql/data
+      - personal_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U movie -d movie"]
       interval: 5s
@@ -23,9 +23,10 @@ services:
       DATABASE_URL: postgresql+psycopg://movie:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@db:5432/movie
       KKPHIM_BASE_URL: https://phimapi.com
       NGUONC_BASE_URL: https://phim.nguonc.com
-      CATALOG_AUTOSYNC: ${CATALOG_AUTOSYNC:-true}
+      PERSONAL_ONLY: "true"
+      CATALOG_AUTOSYNC: "false"
       CATALOG_REFRESH_SECONDS: ${CATALOG_REFRESH_SECONDS:-21600}
-      CATALOG_INGEST_IN_WEB: ${CATALOG_INGEST_IN_WEB:-true}
+      CATALOG_INGEST_IN_WEB: "false"
       KKPHIM_RATE_SECONDS: ${KKPHIM_RATE_SECONDS:-0.5}
       NGUONC_RATE_SECONDS: ${NGUONC_RATE_SECONDS:-2.0}
       SOURCE_COOLDOWN_SECONDS: ${SOURCE_COOLDOWN_SECONDS:-21600}
@@ -71,6 +72,6 @@ services:
         condition: service_healthy
 
 volumes:
-  movie_data:
+  personal_data:
   caddy_data:
   caddy_config:

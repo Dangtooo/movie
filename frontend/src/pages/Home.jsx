@@ -6,29 +6,32 @@ import { Carousel, GenreRow } from '../Carousel';
 import { useApi } from '../api';
 import { MovieGrid, State } from '../components';
 import { continueItems, readStore, useStore, writeStore } from '../storage';
+import { useLive } from '../useLive';
 const empty = {};
 const fresh=(items,year)=>items.filter(m=>m.year>=year-1&&m.year<=year&&!/trailer|chưa chiếu|sắp chiếu/i.test(m.episode_current||'')&&!(m.type==='series'&&Number(m.time?.match(/\d+/)?.[0])>0&&Number(m.time?.match(/\d+/)?.[0])<10));
 export default function Home({ catalogs, onlyNew = false }) {
   const [params] = useSearchParams(), query=params.get('q') || '';
   const year=new Date().getFullYear();
-  const recommendations=useApi(!query?'/recommendations':null),home=recommendations.data;
-  const fallback=!query&&!recommendations.loading&&!home?.ready;
+  const recommendations=useLive(!query?'/recommendations':null),home=recommendations.data;
+  const fallback=!query&&!recommendations.loading&&!recommendations.error&&!home?.ready;
+  const rails=home?.live && !home.partial;
   // Never mistake an old title whose metadata was edited today for a new release.
-  const recent=useApi(fallback?'/movies?year='+year:null),singles=useApi(fallback?'/movies?type=phim-le&year='+year:null),
-    series=useApi(fallback?'/movies?type=phim-bo&year='+year:null),animation=useApi(fallback?'/movies?type=hoat-hinh&year='+year:null);
-  const television=useApi(fallback?'/movies?type=tv-shows&year='+year:null);
-  const discovery=useApi(!query ? '/discovery' : null), history=useApi(!query ? '/continue' : null);
-  const results=useApi(query ? '/movies?keyword='+encodeURIComponent(query)+'&page='+(params.get('page')||1) : null);
+  const recent=useLive(fallback?'/movies?year='+year:null),singles=useLive(rails?'/rail?type=phim-le':fallback?'/movies?type=phim-le&year='+year:null),
+    series=useLive(rails?'/rail?type=phim-bo':fallback?'/movies?type=phim-bo&year='+year:null),animation=useLive(rails?'/rail?type=hoat-hinh':fallback?'/movies?type=hoat-hinh&year='+year:null);
+  const television=useLive(rails?'/rail?type=tv-shows':fallback?'/movies?type=tv-shows&year='+year:null);
+  const discovery=useLive(!query ? '/discovery' : null), history=useApi(!query ? '/continue' : null);
+  const results=useLive(query ? '/movies?keyword='+encodeURIComponent(query)+'&page='+(params.get('page')||1) : null);
   const records=useStore('progress',empty);
   useEffect(()=>{if(!history.data)return;const previous=readStore('progress',{}), merged={...previous};let changed=false;
     history.data.items.forEach(m=>{const key=m.slug+'/'+m.progress.server+'/'+m.progress.episode_slug;if(!previous[key]||previous[key].progress.event_version<m.progress.event_version){merged[key]={...previous[key],...m};changed=true;}});if(changed)writeStore('progress',merged);
   },[history.data]);
   if(query) return <div className="search-page page-content"><h1>Kết quả cho “{query}”</h1>{results.loading||results.error||!results.data?.items.length?<State {...results} count={12} empty={'Không tìm thấy kết quả cho “'+query+'”'}/>:<MovieGrid key={query} items={results.data.items}/>}<SearchPages resource={results} params={params}/></div>;
+  if(recommendations.error)return <div className="page-content"><State {...recommendations}/></div>;
   const rows={recent:fresh(home?.ready?home.recent||[]:recent.data?.items||[],year),
-    singles:fresh(home?.ready?home.new_movies||[]:singles.data?.items||[],year),
-    series:fresh(home?.ready?home.new_series||[]:series.data?.items||[],year),
-    animation:fresh(home?.ready?home.animation||[]:animation.data?.items||[],year),
-    television:fresh(home?.ready?home.television||[]:television.data?.items||[],year)};
+    singles:fresh(rails&&singles.data?.items.length?singles.data.items:home?.ready?home.new_movies||[]:singles.data?.items||[],year),
+    series:fresh(rails&&series.data?.items.length?series.data.items:home?.ready?home.new_series||[]:series.data?.items||[],year),
+    animation:fresh(rails&&animation.data?.items.length?animation.data.items:home?.ready?home.animation||[]:animation.data?.items||[],year),
+    television:fresh(rails&&television.data?.items.length?television.data.items:home?.ready?home.television||[]:television.data?.items||[],year)};
   const all=[...rows.recent,...rows.singles,...rows.series,...rows.animation];
   const unique=[...new Map(all.map(m=>[m.slug,m])).values()];
   const rankedRatings=unique.filter(m=>m.rating>0).sort((a,b)=>b.rating-a.rating).slice(0,18);

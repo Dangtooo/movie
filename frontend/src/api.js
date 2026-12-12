@@ -47,7 +47,7 @@ export function identify() {
 
 export async function api(path, options = {}) {
   const {sessionVersion:expected=sessionVersion,...rest}=options;
-  const privateCall=/^\/(viewer|favorites|progress|continue|library)(\/|$)/.test(path);
+  const privateCall=/^\/(viewer|favorites|likes|progress|continue|library)(\/|$)/.test(path);
   try{
     if(privateCall){
       if(expected!==sessionVersion)throw staleSession();
@@ -62,7 +62,7 @@ export async function api(path, options = {}) {
   }
 }
 
-export function useApi(path, revision = 0) {
+export function useApi(path, revision = 0, loader = api) {
   const key = path + ':' + revision;
   const [state, setState] = useState({ key, data: null, loading: true, error: '' });
   const [retryCount, setRetryCount] = useState(0);
@@ -71,10 +71,10 @@ export function useApi(path, revision = 0) {
     const controller = new AbortController();
     let active = true;
     setState({ key, data: null, loading: true, error: '' });
-    api(path, { signal: controller.signal })
+    loader(path, { signal: controller.signal })
       .then(data => { if (active) setState({ key, data, loading: false, error: '' }); })
       .catch(error => { if (active && error.name !== 'AbortError') setState({ key, data: null, loading: false, error: error.message }); });
     return () => { active = false; controller.abort(); };
-  }, [path, revision, retryCount]);
+  }, [path, revision, retryCount, loader]);
   return { ...(state.key === key ? state : { data: null, loading: true, error: '' }), retry: () => setRetryCount(n => n + 1) };
 }

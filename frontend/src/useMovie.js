@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api, getSessionVersion } from './api';
+import { getSessionVersion } from './api';
+import { routeFor } from './liveCatalog';
 import { directPlayback } from './directPlayback';
 
 // Tab memory only. Never put signed playback data in storage or a shared HTTP cache.
@@ -10,17 +11,9 @@ function remember(key,value) {
   if(cache.size>=100)cache.delete(cache.keys().next().value);
   cache.set(key,value);
 }
-function load(key,slug,fresh,session) {
+function load(key,slug,force,session) {
   if(pending.has(key))return pending.get(key);
-  // Playback always starts with an authenticated route lookup, even after a
-  // cached modal. The metadata and short-lived playback caches never overlap.
-  const job=api('/movies/'+encodeURIComponent(slug)+'/info')
-    .then(info=>{
-      if(session!==getSessionVersion())throw new DOMException('Phiên đã đổi','AbortError');
-      if(info?.slug!==slug)throw new Error('Dữ liệu phim không khớp. Vui lòng thử lại.');
-      if(fresh&&!info.infoReady)cache.delete(session+':info:'+slug);
-      return fresh?directPlayback(info):info;
-    })
+  const job=directPlayback(routeFor(slug),force)
     .then(data=>{
       if(data?.slug!==slug)throw new Error('Dữ liệu phim không khớp. Vui lòng thử lại.');
       if(session===getSessionVersion())remember(key,{data,at:Date.now()});
@@ -35,7 +28,7 @@ function load(key,slug,fresh,session) {
 }
 
 export function useMovie(slug,enabled=true,{fresh=false}={}) {
-  const session=getSessionVersion(),key=session+(fresh?':play:':':info:')+slug;
+  const session=getSessionVersion(),key=session+':movie:'+slug;
   const [manual,setManual]=useState(null);
   const [state,setState]=useState(null);
   useEffect(()=>{
@@ -45,9 +38,7 @@ export function useMovie(slug,enabled=true,{fresh=false}={}) {
     const show=value=>{if(live())setState({key,fresh,...value});};
     const force=manual?.key===key;
     const cached=cache.get(key);
-    const playable=cached?.data?.episodes?.some(s=>s.server_data?.some(e=>e.link_m3u8||e.link_embed));
-    // A short remount may reuse its own links. Explicit refresh bypasses this.
-    if(!force && cached?.data && Date.now()-cached.at<(fresh?(playable?20000:0):900000)) {
+    if(!force && cached?.data && Date.now()-cached.at<300000) {
       show({...idle,data:cached.data});
     } else {
       const run=async(retried=false)=>{
@@ -56,7 +47,7 @@ export function useMovie(slug,enabled=true,{fresh=false}={}) {
         try {
           const limit=cache.get(key)?.error;
           if(limit?.retryAt>Date.now())throw limit;
-          const data=await load(key,slug,fresh,session);
+          const data=await load(key,slug,force,session);
           show({...idle,data});
         } catch(error) {
           if(!live())return;

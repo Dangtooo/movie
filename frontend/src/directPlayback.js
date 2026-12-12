@@ -1,6 +1,4 @@
-// Only the watch route calls this module. Do not send Cinevo cookies, identity
-// headers, history, or private API tokens to a provider.
-const origins={kk:'https://phimapi.com/phim/',nc:'https://phim.nguonc.com/api/film/'};
+import { remote, normalizeCard, ncId } from './liveCatalog';
 function mediaURL(value) {
   if(typeof value!=='string')return '';
   try {
@@ -40,35 +38,14 @@ export async function normalizeServers(payload,provider) {
   return servers;
 }
 
-export async function directPlayback(info) {
-  const {provider,sourceSlug}=info;
-  if(!Object.hasOwn(origins,provider)||typeof sourceSlug!=='string'||!sourceSlug||sourceSlug.length>300||
-    /[\\/?#\s]/.test(sourceSlug)||sourceSlug==='.'||sourceSlug==='..')throw new Error('Không xác định được nguồn phim.');
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
-  let payload;
-  try {
-    const res=await fetch(origins[provider]+encodeURIComponent(sourceSlug),{mode:'cors',credentials:'omit',
-      referrerPolicy:'no-referrer',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});
-    if(!res.ok) {
-      const error=new Error(res.status===429?'Nguồn phim đang giới hạn yêu cầu. Vui lòng thử lại sau.':
-        res.status===403?'Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.':
-        res.status===404?'Nguồn không còn cung cấp phim này.':'Nguồn phim tạm thời không phản hồi.');
-      error.status=res.status;
-      if(res.status===429) {
-        error.code='SOURCE_RATE_LIMITED';
-        const value=res.headers.get('Retry-After');
-        // Cross-origin providers may not expose this header. Do not guess a short delay.
-        error.retryAt=value?(/^\d+$/.test(value)?Date.now()+Number(value)*1000:Date.parse(value)):Date.now()+60000;
-        error.manualOnly=!value;
-      }
-      throw error;
-    }
-    payload=await res.json();
-  } catch(error) {
-    if(error.status)throw error;
-    throw new Error(controller.signal.aborted?'Kết nối nguồn quá thời gian chờ.':'Không đọc được dữ liệu nguồn từ trình duyệt. Vui lòng thử lại sau.');
-  } finally {clearTimeout(timer);}
-  if(!payload?.movie||payload.movie.slug!==sourceSlug||payload.status===false||payload.status==='error')
-    throw new Error('Nguồn không trả về đúng phim.');
-  return {...info,episodes:await normalizeServers(payload,provider)};
+export async function directPlayback(info,force=false) {
+  const {provider,sourceSlug,slug}=info;
+  if(!['kk','nc'].includes(provider)||typeof sourceSlug!=='string'||!/^[a-z0-9][a-z0-9_-]{0,299}$/.test(sourceSlug))
+    throw new Error('Không xác định được nguồn phim.');
+  if(slug && slug!==(provider==='nc'?await ncId(sourceSlug):sourceSlug))throw new Error('Mã phim không khớp nguồn.');
+  const payload=await remote(provider,(provider==='kk'?'/phim/':'/film/')+sourceSlug,{},force);
+  if(payload.movie?.slug!==sourceSlug)throw new Error('Nguồn không trả về đúng phim.');
+  const movie=await normalizeCard(payload.movie,provider,provider==='nc'?'https://img.nguonc.com':payload.pathImage);
+  if(!movie)throw new Error('Dữ liệu phim không hợp lệ.');
+  return {...movie,episodes:await normalizeServers(payload,provider)};
 }

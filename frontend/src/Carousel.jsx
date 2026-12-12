@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { MovieCard, State, useNear } from './components';
-import { useApi } from './api';
+import { useLive } from './useLive';
 
 export function Carousel({ title, items, href, ranked = false, explanation }) {
   const track = useRef(null), reduced = useReducedMotion();
@@ -29,7 +29,7 @@ export function Carousel({ title, items, href, ranked = false, explanation }) {
 }
 export function GenreRow({ genre, items }) {
   const ref = useRef(null), near = useNear(ref, '700px');
-  const resource = useApi(items===undefined&&near ? '/movies?category=' + genre.slug : null);
+  const resource = useLive(items===undefined&&near ? '/movies?category=' + genre.slug : null);
   if(items!==undefined)return items.length?<Carousel title={genre.name} items={items} href={'/the-loai/'+genre.slug}/>:null;
   return <div ref={ref} className="genre-slot">{resource.data ? <Carousel title={genre.name} items={resource.data.items} href={'/the-loai/' + genre.slug}/> : near && resource.error ? <div className="row-loading"><h2>{genre.name}</h2><State error={resource.error} retry={resource.retry}/></div> : <div className="row-loading"><h2>{genre.name}</h2><State loading/></div>}</div>;
 }

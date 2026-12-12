@@ -4,13 +4,13 @@ import {useMovie} from './useMovie';
 import {setApiIdentity} from './api';
 
 const movie=slug=>({slug,provider:'kk',sourceSlug:slug,name:'Test'});
-const ok=slug=>Response.json(movie(slug));
+const ok=slug=>Response.json({movie:movie(slug),episodes:[]});
 const limited=(seconds=5)=>Response.json({code:'SOURCE_RATE_LIMITED',detail:'Giới hạn'},
-  {status:503,headers:{'Retry-After':String(seconds)}});
+  {status:429,headers:{'Retry-After':String(seconds)}});
 const advance=ms=>act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
-let fetchMock;
+let fetchMock,clock=0;
 beforeEach(()=>{
-  vi.useFakeTimers();setApiIdentity('viewer');
+  vi.useFakeTimers();vi.setSystemTime(Date.now()+120000*(++clock));setApiIdentity('viewer');
   fetchMock=vi.fn();vi.stubGlobal('fetch',fetchMock);
 });
 afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
@@ -23,23 +23,23 @@ it('does not display or cache a late response under a newly selected slug',async
   finish(ok('a'));await advance(0);
   expect(view.result.current.data.slug).toBe('b');
 });
-it('reads only DB information even on modal retry, and separates direct watch requests',async()=>{
-  fetchMock.mockImplementation(async path=>path.startsWith('/api/')?ok('film'):Response.json({movie:{slug:'film'},episodes:[]}));
+it('loads direct details and reuses them on Watch, except for explicit refresh',async()=>{
+  fetchMock.mockImplementation(async()=>ok('film'));
   const modal=renderHook(()=>useMovie('film'));await advance(0);
-  expect(modal.result.current.data.episodes).toBeUndefined();
+  expect(modal.result.current.data.episodes).toEqual([]);
   act(()=>modal.result.current.retry());await advance(0);
-  expect(fetchMock.mock.calls.map(c=>c[0])).toEqual(['/api/movies/film/info','/api/movies/film/info']);
+  expect(fetchMock.mock.calls.map(c=>c[0])).toEqual(Array(2).fill('https://phimapi.com/phim/film'));
   const watch=renderHook(()=>useMovie('film',true,{fresh:true}));await advance(0);
   expect(fetchMock.mock.calls.at(-1)[0]).toBe('https://phimapi.com/phim/film');
   expect(watch.result.current.data.episodes).toEqual([]);
   act(()=>watch.result.current.retry());await advance(0);
-  expect(fetchMock.mock.calls.filter(c=>c[0].startsWith('https:'))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(c=>c[0].startsWith('https:'))).toHaveLength(3);
 });
 it('shares in-flight playback in one session and does not reuse a different session',async()=>{
-  fetchMock.mockImplementation(async path=>path.startsWith('/api/')?ok('test'):Response.json({movie:{slug:'test'},episodes:[]}));
+  fetchMock.mockImplementation(async()=>ok('test'));
   const play=()=>renderHook(()=>useMovie('test',true,{fresh:true}));
-  play();play();await advance(0);expect(fetchMock).toHaveBeenCalledTimes(2);
-  setApiIdentity('other');play();await advance(0);expect(fetchMock).toHaveBeenCalledTimes(4);
+  play();play();await advance(0);expect(fetchMock).toHaveBeenCalledTimes(1);
+  setApiIdentity('other');play();await advance(0);expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 it('waits the full advertised interval, counts down and retries only once',async()=>{
   fetchMock.mockImplementation(async()=>limited(9));
@@ -47,7 +47,7 @@ it('waits the full advertised interval, counts down and retries only once',async
   expect(view.result.current.waiting).toContain('9 giây');await advance(8999);
   expect(fetchMock).toHaveBeenCalledTimes(1);await advance(1);
   expect(fetchMock).toHaveBeenCalledTimes(2);await advance(20000);
-  expect(fetchMock).toHaveBeenCalledTimes(2);expect(view.result.current.error).toBe('Giới hạn');
+  expect(fetchMock).toHaveBeenCalledTimes(2);expect(view.result.current.error).toContain('giới hạn');
 });
 it('does not retry after closing; reopening respects the original deadline',async()=>{
   fetchMock.mockResolvedValueOnce(limited()).mockResolvedValueOnce(ok('test'))
@@ -55,7 +55,7 @@ it('does not retry after closing; reopening respects the original deadline',asyn
   const first=renderHook(()=>useMovie('test',true,{fresh:true}));await advance(1000);first.unmount();
   const watch=renderHook(()=>useMovie('test',true,{fresh:true}));await advance(3999);
   expect(fetchMock).toHaveBeenCalledTimes(1);await advance(1);
-  expect(watch.result.current.data.slug).toBe('test');expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(watch.result.current.data.slug).toBe('test');expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 it('never schedules background retries after leaving or changing accounts',async()=>{
   fetchMock.mockImplementation(async()=>limited());

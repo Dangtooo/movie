@@ -7,6 +7,7 @@ import { tokenHash } from './passwords';
 import { detail, lookup, movieJson, progressJson, source, storeMovie } from './source';
 import { catalogs, catalogStatus, listing } from './catalog';
 import { card } from './cards';
+import { personal } from './personal';
 import { jsonBody, slug } from './validation';
 
 export const app = new Hono<AppEnv>();
@@ -50,6 +51,10 @@ app.post('/api/auth/logout',async c => {
   c.header('Set-Cookie',sessionCookie(''));
   c.header('Set-Cookie','viewer=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',{ append:true });
   return c.json({ user:null });
+});
+app.use('/api/*',async (c,next)=>{
+  if(c.env.PERSONAL_ONLY==='true')return personal(c);
+  await next();
 });
 const protectedPaths = ['/api/viewer','/api/catalogs','/api/catalog-status','/api/featured','/api/discovery','/api/recommendations',
   '/api/movies','/api/movies/*','/api/favorites','/api/favorites/*','/api/library/*','/api/progress/*','/api/continue'];

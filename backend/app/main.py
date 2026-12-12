@@ -21,6 +21,10 @@ from .auth import router as auth_router, resolve_viewer, require_account
 
 @asynccontextmanager
 async def lifespan(app):
+    if settings.personal_only:
+        try:yield
+        finally:engine.dispose()
+        return
     client = KKPhimClient(settings.kkphim_base_url)
     secondary = NguonCClient(settings.nguonc_base_url)
     app.state.kk = client
@@ -81,7 +85,10 @@ async def same_origin_writes(request, call_next):
         origin = request.headers.get("origin")
         if origin and urlparse(origin).netloc != request.headers.get("host"):
             return JSONResponse({"detail": "Yêu cầu khác nguồn bị từ chối."}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @app.get("/api/health")
@@ -261,4 +268,8 @@ def continue_watching(profile: Viewer, db: DB):
     return {"items": [{**movie_json(m), "progress": progress_json(p)} for m, p in rows]}
 
 
-app.include_router(protected)
+if settings.personal_only:
+    from .personal import router as personal_router
+    app.include_router(personal_router)
+else:
+    app.include_router(protected)

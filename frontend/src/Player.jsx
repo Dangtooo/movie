@@ -11,6 +11,7 @@ import Trailer from './Trailer';
 import { createCleanPlaylistLoader, prepareNativePlaylist, sourceToClean, cleanToSource } from './cleanHls';
 import { isAppleTouch, isHlsSource, hlsBufferConfig, nativeFullscreen, toggleFullscreen, playerDiagnostic, playerDiagnostics, clearPlayerDiagnostics } from './videoPlatform';
 
+import { personalCard } from './liveCatalog';
 export default function Player({ movie, server, episode, progress, onEnded, onBack, onEpisodes, onNext, onRefreshSource, autoPlay = false }) {
   const root=useRef(null),videoRef=useRef(null),saveRef=useRef(()=>{}),idle=useRef(null),pulseTimer=useRef(null),callbacks=useRef({onEnded,onBack,onNext});
   const recovery=useRef(null),restartRef=useRef(()=>{}),fullscreenRef=useRef(false),recoveryCount=useRef({key:'',count:0});
@@ -56,7 +57,7 @@ export default function Player({ movie, server, episode, progress, onEnded, onBa
     };
     const body={server:server.id,episode_slug:episode.slug,episode_name:episode.name};
     const makeBody=()=>({...body,event_version:eventVersion(progress?.event_version||0)});
-    const send=(payload)=>{if(server.custom)return;const {episode_name,...data}=payload;api('/progress/'+movie.slug,{method:'POST',keepalive:true,sessionVersion,body:JSON.stringify(data)}).then(()=>{if(alive)setSaveError('');}).catch(()=>{if(alive)setSaveError('Tiến độ đã lưu trên thiết bị. Chưa đồng bộ được.');});};
+    const send=(payload)=>{if(server.custom)return;const data={...payload,movie:personalCard(movie)};api('/progress/'+movie.slug,{method:'POST',keepalive:true,sessionVersion,body:JSON.stringify(data)}).then(()=>{if(alive)setSaveError('');}).catch(()=>{if(alive)setSaveError('Tiến độ đã lưu trên thiết bị. Chưa đồng bộ được.');});};
     const opened=makeBody();saveLocalProgress(movie,opened,owner);send(opened);
     const save=(remote=false)=>{if(!v||!ready||!Number.isFinite(v.currentTime))return;const payload={...makeBody(),position:cleanToSource(v.currentTime,timeline),duration:Number.isFinite(v.duration)?cleanToSource(v.duration,timeline):0};saveLocalProgress(movie,payload,owner);if(remote)send(payload);};
     saveRef.current=save;

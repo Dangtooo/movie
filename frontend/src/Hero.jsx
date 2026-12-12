@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ChevronLeft, ChevronRight, Info, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { playPath } from './playback';
 import { HERO_INTERVAL } from './config';
 import { useDetailModal } from './ModalContext';
 import { Meta } from './components';
@@ -53,7 +54,7 @@ export default function Hero({ movies }) {
       <motion.h1 variants={content} transition={{duration:.6,ease:[.22,1,.36,1]}}>{movie.name}</motion.h1>
       <motion.div variants={content} transition={{duration:.6}}><Meta movie={movie}/></motion.div>
       {movie.content && <motion.p className="hero-overview" variants={content} transition={{duration:.6}}>{movie.content}</motion.p>}
-      <motion.div className="hero-actions" variants={content} transition={{duration:.6}}><button className="button primary" onClick={()=>navigate('/watch/'+movie.slug,{state:{autoplay:true}})}><Play size={24} fill="currentColor"/>Phát</button><button className="button translucent" onClick={e=>modal.open(movie,e.currentTarget)}><Info size={24}/>Thông tin khác</button></motion.div>
+      <motion.div className="hero-actions" variants={content} transition={{duration:.6}}><button className="button primary" onClick={()=>navigate(playPath(movie.slug),{state:{autoplay:true}})}><Play size={24} fill="currentColor"/>Phát</button><button className="button translucent" onClick={e=>modal.open(movie,e.currentTarget)}><Info size={24}/>Thông tin khác</button></motion.div>
     </motion.div></AnimatePresence>
     <div className="hero-side-controls">{youtubeId(movie.trailer_url) && <button className="round-button" aria-label={trailer?'Dừng trailer':'Xem trailer'} onClick={()=>trailer?endTrailer():setTrailer(true)}>{trailer?<X size={22}/>:<Play size={20}/>}</button>}{trailer && <button className="round-button" disabled={!playing} aria-label={muted?'Bật âm trailer':'Tắt âm trailer'} onClick={()=>setMuted(!muted)}>{muted?<VolumeX size={22}/>:<Volume2 size={22}/>}</button>}{movie.age_rating && <span className="hero-age">{movie.age_rating}</span>}</div>
     <div className="hero-pagination" ref={bars} aria-label="Chọn phim nổi bật">{movies.map((m,i)=><button key={m.slug} className={i===index?'active':''} aria-label={'Phim '+(i+1)+': '+m.name} aria-pressed={i===index} onClick={()=>jump(i)}>{i===index&&<i key={generation} className="hero-bar-fill" style={{animationPlayState:paused||reduced?'paused':'running',animationDuration:HERO_INTERVAL+'ms'}}/>}</button>)}</div>

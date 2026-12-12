@@ -5,10 +5,10 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Play, X } from 'lucide-react';
 import { useDetailModal } from './ModalContext';
 import { useMovie } from './useMovie';
-import { useApi } from './api';
-import { LikeButton, ListButton, Meta, Poster, State } from './components';
+import { useLive } from './useLive';import { LikeButton, ListButton, Meta, Poster, State } from './components';
 import { youtubeId } from './media';
 import Trailer from './Trailer';
+import { playPath } from './playback';
 
 function SimilarCard({ movie }) {
   const modal=useDetailModal(),full=movie;
@@ -18,13 +18,13 @@ function Contents({ selected }) {
   const resource=useMovie(selected.movie.slug), movie=resource.data || selected.movie, modal=useDetailModal(), navigate=useNavigate();
   const [trailer,setTrailer]=useState(false),[trailerFailed,setTrailerFailed]=useState(false),[trailerAttempt,setTrailerAttempt]=useState(0);
   const trailerPanel=useRef(null),reduced=useReducedMotion();
-  const similar=useApi(movie.category?.[0] ? '/movies?category='+movie.category[0].slug : null);
+  const similar=useLive(movie.category?.[0] ? '/movies?category='+movie.category[0].slug : null);
   useEffect(()=>{
     if(!trailer)return;
     const frame=requestAnimationFrame(()=>trailerPanel.current?.scrollIntoView?.({behavior:reduced?'auto':'smooth',block:'nearest'}));
     return()=>cancelAnimationFrame(frame);
   },[trailer,reduced]);
-  const go=()=>{setTrailer(false);modal.close();navigate('/watch/'+movie.slug,{state:{autoplay:true}});};
+  const go=()=>{setTrailer(false);modal.close();navigate(playPath(movie.slug),{state:{autoplay:true}});};
   const browseGenre=slug=>{modal.close();navigate('/the-loai/'+slug);};
   return <>
     <header className="modal-summary">

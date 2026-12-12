@@ -8,7 +8,7 @@ export function setStorageScope(value='') {
   scope=value;cache.clear();listeners.forEach(fn=>fn());
 }
 export function discardGuestStorage() {
-  for(const key of ['list','likes','likedItems','progress','removed','daily','favoritePending']) {
+  for(const key of ['list','likes','likedItems','progress','removed','daily','favoritePending','likePending']) {
     try { localStorage.removeItem(prefix+key); } catch { /* storage may be unavailable */ }
   }
 }
@@ -34,7 +34,7 @@ window.addEventListener('storage', e => {
   if(e.key?.startsWith(base)){cache.delete(e.key.slice(base.length));listeners.forEach(fn=>fn());}
 });
 export function compactMovie(movie) {
-  const keys=['source_id','slug','name','origin_name','poster_url','thumb_url','year','quality','lang','type','category','country','time','trailer_url','rating','rating_source','age_rating','rank'];
+  const keys=['provider','sourceSlug','source_id','slug','name','origin_name','poster_url','thumb_url','year','quality','lang','type','category','country','time','trailer_url','rating','rating_source','age_rating','rank'];
   const summary=Object.fromEntries(keys.filter(key=>movie[key]!=null).map(key=>[key,movie[key]]));
   if(movie.content)summary.content=movie.content.slice(0,800);
   return summary;

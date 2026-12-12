@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ChevronsLeft, ChevronsRight, Search, X } from 'lucide-react';
-import { useApi } from '../api';
+import { useLive } from '../useLive';
 import { MovieGrid, State } from '../components';
 import { TYPES } from '../config';
 
@@ -32,7 +32,7 @@ export function FilterBar({ catalogs, params, draft, onDraft, onUpdate, onReset,
       <label>Năm<select value={params.get('year') || ''} onChange={e => onUpdate('year', e.target.value)}><option value="">Tất cả năm</option>{Array.from({ length: new Date().getFullYear() - 1879 }, (_, i) => new Date().getFullYear() - i).map(y => <option key={y}>{y}</option>)}</select></label>
       <label>Sắp xếp<select value={params.get('sort') || ''} onChange={e => onUpdate('sort', e.target.value)}><option value="">Mới cập nhật</option><option value="year-desc">Năm mới nhất</option><option value="year-asc">Năm cũ nhất</option></select></label>
       <button className="reset-filter" onClick={onReset}>Xóa bộ lọc</button></div>
-    {keyword && <p className="filter-note">Tìm theo tên trong toàn bộ kho phim; có thể lọc thêm thể loại, quốc gia và năm.</p>}
+    {keyword && <p className="filter-note">Tìm song song hai nguồn. Khi kết hợp bộ lọc, tìm theo nguồn hỗ trợ.</p>}
     {catalogs.error && <p className="inline-error" role="alert">Không tải được bộ lọc. <button className="text-button" onClick={catalogs.retry}>Thử lại</button></p>}
   </div>;
 }
@@ -72,8 +72,7 @@ export default function Explore({ catalogs, categoryRoute = false, countryRoute 
   for (const key of ['keyword', 'type', 'category', 'country', 'year', 'page']) if (filters.get(key)) query.set(key, filters.get(key));
   const sort = params.get('sort');
   if (['year-desc', 'year-asc'].includes(sort)) { query.set('sort_field', 'year'); query.set('sort_type', sort.split('-')[1]); }
-  const coverage = useApi('/catalog-status');
-  const results = useApi('/movies?' + query);
+  const results = useLive('/movies?' + query);
   const page = Math.max(1, Number(params.get('page')) || 1);
   const categoryName = catalogs.data?.categories.find(c => c.slug === route.slug)?.name;
   const countryName = catalogs.data?.countries.find(c => c.slug === route.slug)?.name;
@@ -81,7 +80,7 @@ export default function Explore({ catalogs, categoryRoute = false, countryRoute 
   return <div className="page-content explore-page"><div className="page-heading"><h1>{title}</h1>{results.data?.pagination.totalItems != null && <span className="mono muted">{results.data.pagination.totalItems.toLocaleString('vi-VN')} phim</span>}</div>
     <FilterBar catalogs={catalogs} params={filters} draft={draft} routeType={route.type} onDraft={value => { setDraft(value); clearTimeout(timer.current); timer.current = setTimeout(() => update('keyword', value.trim()), 300); }}
       onUpdate={update} onClear={()=>{setDraft('');update('keyword','');}} onSubmit={e => { e.preventDefault(); update('keyword', draft.trim()); }} onReset={() => { clearTimeout(timer.current); setDraft(''); setParams({}); }}/>
-    {coverage.data?.metadataOnly&&<p className="filter-note">{coverage.data.complete?'Đã lập chỉ mục danh sách hai nguồn.':'Đang lập chỉ mục; số lượng hiển thị là phần đã đọc được.'}{coverage.data.unclassified>0&&' Một số phim đang bổ sung thông tin thể loại/quốc gia khi mở; bộ lọc chỉ tính metadata đã biết.'}</p>}
+    {results.data&&<p className="filter-note">{results.data.partial?'Một nguồn tạm thời không phản hồi. Đang hiển thị kết quả nguồn còn lại.':results.data.singleSource?'Bộ lọc kết hợp chỉ được hỗ trợ bởi KKPhim.':'Kết quả hai nguồn được lọc trùng theo từng trang.'}{sort&&' Thứ tự năm áp dụng trên trang hiện tại.'}</p>}
     <section id="ket-qua" className="results-section" data-scroll-section={keyword ? 'Kết quả tìm kiếm' : title} aria-labelledby="results-title"><div className="section-heading"><h2 id="results-title">{keyword ? '“' + keyword + '”' : title}</h2>{results.data?.items.length>0&&<p className="catalog-range">{catalogRange(results.data)}</p>}</div>
       {results.loading || results.error || !results.data?.items.length ? <State {...results}/> : <MovieGrid items={results.data.items}/>}
       {!results.loading && !results.error && results.data?.pagination.totalPages > 0 && <Pagination page={page} pages={results.data.pagination.totalPages} onPage={p => update('page', String(p))}/>}
