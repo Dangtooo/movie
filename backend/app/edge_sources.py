@@ -8,7 +8,6 @@ from .schemas import ProgressInput
 from .kkphim import KKPhimClient
 from .nguonc import NguonCClient
 from .identity import fold
-from .discovery import discover
 
 
 class SourceRequest(BaseModel):
@@ -53,8 +52,7 @@ def create_source_app(transport=None):
         if body.operation == "artwork":
             return await primary.artwork(body.slug)
         if body.operation == "discovery":
-            env = request.scope.get("env")
-            return await discover(primary, getattr(env, "TMDB_KEY", "") if env else "")
+            return {"configured":False,"trending":[],"popular":[],"top_rated":[]}
         # Canonical filters are supplied from the same active Postgres snapshot.
         local_secondary = copy(secondary)
         local_secondary.canonical = {

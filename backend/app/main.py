@@ -24,7 +24,7 @@ async def lifespan(app):
     secondary = NguonCClient(settings.nguonc_base_url)
     app.state.kk = client
     app.state.catalog = UnifiedCatalog(client, secondary, CatalogStore(SessionLocal))
-    task = asyncio.create_task(background_sync(app.state.catalog, settings.catalog_refresh_seconds)) if settings.catalog_autosync else None
+    task = asyncio.create_task(background_sync(app.state.catalog, settings.catalog_refresh_seconds)) if settings.catalog_autosync and settings.catalog_ingest_in_web else None
     try:
         yield
     finally:
@@ -122,8 +122,8 @@ def recommendations(db: DB):
 
 @protected.get("/api/discovery")
 async def discovery(request: Request):
-    from .discovery import discover
-    return await discover(source(request), settings.tmdb_key)
+    # TMDB enrichment/rankings are intentionally disabled, even if an old key exists.
+    return {"configured":False,"trending":[],"popular":[],"top_rated":[]}
 
 
 @protected.get("/api/movies", response_model=MovieList)

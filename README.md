@@ -83,7 +83,9 @@ Truy cập **http://localhost:5173/#/browse** hoặc **Kho phim** trên navbar. 
 - Banner/hàng trang chủ dùng `/api/recommendations`: phim mới năm hiện tại/năm trước và tuyển chọn tên tuổi nổi bật từ metadata thật; không lấy phim cũ vừa sửa ngày cập nhật làm gợi ý mới. Artwork HD vẫn dùng API ảnh đã xác minh.
 - Có trang đầu/cuối, trước/tiếp, nhập số trang, giữ bộ lọc khi đổi trang và các năm trước 1970. Mặc định 24 phim/trang, không đưa toàn bộ ảnh vào DOM.
 
-### Đồng bộ và khởi động lại
+### Đồng bộ và khởi động lại (index cũ, chỉ còn cho compatibility test)
+
+Đường chạy mặc định hiện dùng staging + TMDB bên dưới; `build_index`/`primary_snapshot` cũ đã deprecated, không được scheduler gọi.
 
 Lượt đầu chạy nền sau migration, vẫn phải đọc hàng nghìn **trang listing** nên có thể mất nhiều phút; không tải hàng chục nghìn chi tiết/tập trước khi đưa phim vào kho. Trong lúc chưa có snapshot, vẫn duyệt nguồn chính bình thường; chi tiết slug thiếu ở nguồn chính có thể fallback sang nguồn thứ hai khi nhận **404**, không đổi nguồn khi chỉ bị lỗi mạng/503.
 
@@ -100,31 +102,73 @@ docker compose exec backend python -m scripts.sync_catalog
 
 `python -m scripts.smoke_source --full-catalog` chỉ kiểm tra nguồn chính. Không tác vụ nào tải video về server; DB lưu metadata danh mục, không phải bản sao video offline.
 
-## Dữ liệu thật và TMDB_KEY
+## Ingest hai nguồn, chống trùng sau (không dùng TMDB API)
 
-**Không cần TMDB key để duyệt, tìm và xem phim từ hai nguồn.** Metadata rating/trailer/genre/runtime có sẵn được adapter đọc từ nguồn.
-
-Muốn các hàng **Đang thịnh hành, Phổ biến, Đánh giá cao theo TMDB**:
-
-1. Tạo API key TMDB hợp lệ.
-2. Đặt trong `.env` ở root:
-
-```dotenv
-TMDB_KEY=your_tmdb_api_key
+```text
+KKPhim ── thu thập tuần tự từng trang ─┐
+                                     ├─ source_items → dedup SQL offline → catalog_entries
+NguonC ── thu thập tuần tự từng trang ─┘
+          Hai collector chạy song song; từng nguồn có pacing/cooldown riêng.
 ```
 
-3. Chạy lại `docker compose up -d --build --wait`.
+- Thu thập metadata trước, không chống trùng trong lúc gọi API. Từng trang và checkpoint commit cùng transaction; ngắt giữa chừng tiếp tục đúng trang. Không giữ cả kho trong RAM.
+- Sau khi hai collector kết thúc (hoặc nguồn lỗi/cooldown được hoãn), chống trùng hoàn toàn bằng dữ liệu staging; không cần request bổ sung để dedup.
+- Ưu tiên KKPhim khi xác định trùng; NC-only cũng chọn đại diện ổn định theo modified mới nhất rồi slug. Giữ phân biệt loại/mùa/ID mâu thuẫn, không gộp phim điện ảnh Part I/II. Ca mơ hồ không tự gộp với KKPhim; alias cũ luôn được giữ.
+- `tmdb_id`/IMDb **có sẵn trong dữ liệu provider** vẫn là khóa đối chiếu offline. **Không gọi TMDB API, không cần key, không chờ resolve metadata toàn kho.**
+- Ảnh/thông tin trên thẻ lấy từ provider. Mô tả, diễn viên, trailer, tập/server lấy từ API chi tiết provider khi mở. Hàng trang chủ dùng snapshot biên tập từ read model nguồn. Bảng xếp hạng TMDB đã tắt.
+- `catalog_entries` vẫn là read model, giữ public slug KK và `film-...` của NC. Lần chuyển chế độ tạo snapshot atomic, sau đó delta upsert cùng active generation. Không đụng accounts/favorites/watch_progress.
+- Source item/cache TMDB và migration 0008 đã tồn tại được giữ nguyên để không phá DB; không có đường tự động nào sử dụng chúng. Worker bootstrap TMDB cũ đã dừng. `resolve_tmdb` trở thành no-op, `publish --activate-tmdb` không còn dùng.
+- Nguồn 403/429 hoặc 5 lỗi liên tiếp vào cooldown DB tối thiểu 6 giờ (Retry-After dài hơn được tôn trọng). Không retry 60 giây, không xóa checkpoint, không đổi IP/proxy/cookie để bypass. Nguồn còn lại vẫn chạy.
+- Delta mặc định 6 giờ đọc các trang đầu; full hiếm 30 ngày hoặc `--full`. Runtime kiểm tra modified giảm dần cả trong/trên ranh giới trang; thiếu/lệch timestamp thì không early-stop theo suy đoán và giới hạn delta 3 trang, báo order_error. Chỉ full + vá thành công, không drift tổng nguồn, mới ẩn phim biến mất; không xóa alias.
+- KK dùng tham số adapter hiện có `sort_field=modified.time&sort_type=desc`; NC không gửi tham số sort tự đoán. Chưa kiểm chứng trọn thứ tự live của hai API trong lượt sửa này. Timestamp thiếu timezone được hiểu UTC. Fixture không phải bằng chứng mọi lượt live chỉ vài request.
+- `/api/catalog-status` giữ các trường cũ, thêm providers/cooldown/sources/duplicates/ambiguous; `catalogMode=sources`, `tmdb.enabled=false`.
 
-Key chỉ dùng ở backend, không nhúng vào bundle frontend. `/api/discovery` lấy ranking TMDB rồi đối chiếu `/tmdb/{movie|tv}/{id}` của KKPhim; chỉ hiện mục thực sự tìm thấy, giữ thứ hạng nguồn khi có mục bị thiếu.
+### Biến môi trường
 
-Khi **không có key**:
+| Biến | Mặc định |
+| --- | --- |
+| CATALOG_AUTOSYNC | true |
+| CATALOG_INGEST_IN_WEB | true; false để chỉ chạy collector bằng CLI/cron |
+| CATALOG_REFRESH_SECONDS | 21600 |
+| KKPHIM_RATE_SECONDS / NGUONC_RATE_SECONDS | 0.5 / 2.0, jitter 0–30%, NC semaphore 1 |
+| SOURCE_COOLDOWN_SECONDS / SOURCE_ERROR_THRESHOLD | 21600 / 5 |
+| FULL_RESCAN_DAYS | 30; 0 tắt full tự động |
+| DELTA_MAX_PAGES | 100 nếu order đã xác minh; 3 khi không đáng tin |
+| TMDB_KEY | Không dùng trong luồng ứng dụng hiện tại; không cần thêm/xóa key riêng tư |
 
-- Hero dùng phim mới cập nhật thật.
-- Hàng đánh giá cao sắp theo điểm TMDB/IMDb thật trong các danh mục đã tải, không tuyên bố là bảng điểm toàn bộ kho.
-- Không dùng lượt mở trên một trình duyệt để gọi là Top 10 toàn hệ thống. Không có TMDB key vẫn có tuyển chọn “Phim nổi bật” và “Mới ra mắt”; không tự tạo bảng xếp hạng hay điểm đánh giá.
-- Không tự gắn nhãn thịnh hành/phổ biến nếu không có nguồn ranking.
+### Chạy local / cron
 
-Không tạo match %, age rating, runtime hay điểm đánh giá giả. Trường thiếu hoặc placeholder “Đang cập nhật” được bỏ khỏi metadata.
+Backup trước khi nâng schema, không `down -v`, không chép đè `.env`. Build image mới bằng `docker compose build backend`; DB service phải healthy. Máy hiện dùng frontend 5173, backend 8001, DB host 15432 (nội bộ luôn db:5432).
+
+```sh
+docker compose run --rm --no-deps backend python -m alembic upgrade head
+# Tận dụng catalog local đã có, không gọi nguồn:
+docker compose run --rm --no-deps backend python -m scripts.seed_staging
+# Hai nguồn chạy cùng lúc, cursor/rate riêng:
+docker compose run --rm --no-deps backend python -m scripts.ingest --provider all
+docker compose run --rm --no-deps backend python -m scripts.dedup --all
+docker compose run --rm --no-deps backend python -m scripts.publish
+# Một chu kỳ đầy đủ mặc định; không TMDB:
+docker compose run --rm --no-deps backend python -m scripts.sync_catalog
+# Full hiếm khi cần: ingest --provider all --full
+# Detail thêm cho ca mơ hồ, hoàn toàn chủ động:
+docker compose run --rm --no-deps backend python -m scripts.resolve_ambiguous --limit 50
+```
+
+Mỗi lệnh dùng cùng advisory lock PostgreSQL. `CATALOG_INGEST_IN_WEB=false` tắt collector trong web process, CLI vẫn chạy. Chưa có đồng bộ hoàn tất nếu nguồn bị chặn; không hứa mọi URL video phát được chỉ vì đã có metadata.
+
+### Test không đụng DB chính
+
+```sh
+docker build -t cinevo-staged-test-backend ./backend
+docker run --rm -d --name cinevo-staged-test-pg --memory=512m -e POSTGRES_USER=cinevo_test -e POSTGRES_PASSWORD=cinevo_test_only -e POSTGRES_DB=postgres postgres:16-alpine
+docker run --rm --memory=512m cinevo-staged-test-backend python -m pytest -q
+docker run --rm --memory=512m --network container:cinevo-staged-test-pg -e TEST_DATABASE_URL=postgresql+psycopg://cinevo_test:cinevo_test_only@127.0.0.1:5432/postgres cinevo-staged-test-backend python -m pytest -q
+docker run --rm --memory=512m --network container:cinevo-staged-test-pg -e TEST_DATABASE_URL=postgresql+psycopg://cinevo_test:cinevo_test_only@127.0.0.1:5432/postgres -e STAGED_STRESS_ITEMS=23000 cinevo-staged-test-backend python -m pytest tests/test_staged_memory.py -q -s
+docker stop cinevo-staged-test-pg
+```
+
+Fixtures tạo schema test riêng, không reset public. Stress là dữ liệu tổng hợp, không suy ra mọi giới hạn Supabase/Render Free đều đáp ứng. Kiểm tra dung lượng staging/index/WAL, API quota và quyền sử dụng provider trước khi chạy kho lớn. Thông tin TMDB trong các biên bản cũ chỉ còn là lịch sử, không mô tả default hiện tại.
 
 ## VIDEO_SOURCE_RESOLVER
 

@@ -142,7 +142,13 @@ export default function Player({ movie, server, episode, progress, onEnded, onBa
       </div></div>}
     </div>
     {error&&<div className="player-error" role="alert"><p>{error}</p><div><button className="button primary" onClick={()=>{setError('');setLoading(true);restartRef.current();}}>Thử lại</button>{onRefreshSource&&<button className="button secondary" onClick={()=>{saveRef.current(true);onRefreshSource();}}>Làm mới nguồn</button>}{isAppleTouch()&&!original&&isHlsSource(source,episode)&&<button className="button secondary" onClick={()=>{restartRef.current();setOriginalScope(playbackIdentity);}}>Phát nguồn gốc (chưa lọc quảng cáo)</button>}{episode.link_embed&&mode!=='embed'&&<button className="button secondary" onClick={()=>{saveRef.current(true);setMode('embed');setError('');}}>Nguồn nhúng</button>}{youtubeId(movie.trailer_url)&&mode!=='youtube'&&<button className="button secondary" onClick={()=>{saveRef.current(true);setMode('youtube');setError('');}}>Xem trailer</button>}</div></div>}
-    {mode!=='video'&&<div className="fallback-note">{mode==='youtube'?'Trailer · Chỉ lưu lần mở':'Nguồn nhúng · Chỉ lưu tập đã mở'}{mode==='embed'&&episode.link_embed&&<a href={episode.link_embed} target="_blank" rel="noopener noreferrer">Mở trình phát</a>}{source&&<button onClick={()=>setMode('video')}>Chuyển về video</button>}{episode.link_embed&&mode!=='embed'&&<button onClick={()=>setMode('embed')}>Nguồn nhúng</button>}</div>}
+    {mode!=='video'&&<div className={'fallback-note '+(mode==='embed'?'embed-note':'')}>
+      <div>{mode==='youtube'?'Trailer · Chỉ lưu lần mở':'Nguồn nhúng · Chỉ lưu tập đã mở'}{mode==='embed'&&episode.link_embed&&<a href={episode.link_embed} target="_blank" rel="noopener noreferrer">Mở trình phát</a>}{source&&<button onClick={()=>setMode('video')}>Chuyển về video</button>}{episode.link_embed&&mode!=='embed'&&<button onClick={()=>setMode('embed')}>Nguồn nhúng</button>}</div>
+      {mode==='embed'&&<details className="embed-help"><summary>Khung phát trống hoặc không xem được?</summary>
+        <p>{source?'Đang dùng trình phát nhúng của nguồn.':'Nguồn này chỉ cung cấp trình phát nhúng, không có link video trực tiếp.'} Nếu khung trắng/đen hoặc báo từ chối, máy chủ video có thể đang chặn phát hoặc không cho nhúng. Có thông tin phim không có nghĩa nguồn video luôn phát được.</p>
+        <div>{onRefreshSource&&<button onClick={onRefreshSource}>Làm mới nguồn</button>}{onEpisodes&&<button onClick={onEpisodes}>Đổi server / tập</button>}</div>
+      </details>}
+    </div>}
     {filterWarning&&!error&&<p className="filter-note" role="status">{filterWarning}</p>}
     {saveError&&<p className="save-note" role="status">{saveError}</p>}
   </div>;

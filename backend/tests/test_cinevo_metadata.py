@@ -17,6 +17,22 @@ def test_metadata_comes_from_source_and_missing_ratings_stay_missing(detail_payl
     assert movie.time == "" and movie.actor == ["Diễn viên thật"] and movie.director == []
 
 
+def test_discovery_read_token_is_only_sent_to_tmdb(detail_payload):
+    token='eyJfixture.payload.signature'
+    calls=[]
+    class Source:
+        async def get(self,path,params=None,**kwargs):
+            calls.append((path,params,kwargs))
+            if path.startswith('https://api.themoviedb.org/'):
+                assert 'api_key' not in params
+                assert kwargs['headers']['Authorization']=='Bearer '+token
+                return {'results':[{'id':1,'media_type':'movie'}]}
+            assert 'headers' not in kwargs
+            return detail_payload
+    asyncio.run(discover(Source(),token))
+    assert len(calls)==6
+
+
 def test_optional_discovery_never_fabricates_a_ranking(detail_payload):
     class FakeSource:
         def __init__(self): self.calls=[]

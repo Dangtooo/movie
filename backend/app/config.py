@@ -8,9 +8,20 @@ class Settings(BaseSettings):
     nguonc_base_url: str = "https://phim.nguonc.com"
     catalog_autosync: bool = True
     catalog_refresh_seconds: int = 21600
+    catalog_ingest_in_web: bool = True
+    kkphim_rate_seconds: float = 0.5
+    nguonc_rate_seconds: float = 2.0
+    source_cooldown_seconds: int = 21600
+    source_error_threshold: int = 5
+    full_rescan_days: int = 30
+    delta_max_pages: int = 100
     cookie_secure: bool = False
     session_days: int = 14
     tmdb_key: str = ""
+    tmdb_resolve_limit: int = 500
+    tmdb_rate_seconds: float = 0.3
+    tmdb_cache_days: int = 30
+    tmdb_retry_days: int = 7
     @field_validator("database_url", mode="before")
     @classmethod
     def postgres_driver(cls, value):

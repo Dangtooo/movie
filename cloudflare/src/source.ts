@@ -24,6 +24,12 @@ export async function lookup(db: Database, slug: string) {
 export async function detail(env: Env, db: Database, slug: string, refresh=false) {
   const location = await lookup(db, slug);
   const active = location?.provider === 'nc' || !location ? await state(db) : undefined;
+  if (location) {
+    const policy=await state(db,'source:'+location.provider);
+    const until=policy?.stats.cooldown_until?Date.parse(policy.stats.cooldown_until):0;
+    if(until>Date.now())throw new ApiError(503,'Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.',
+      {'Retry-After':String(Math.max(1,Math.ceil((until-Date.now())/1000)))});
+  }
   const result = await source(env, { operation: 'detail', refresh, slug: location?.source_slug ?? slug,
     provider: location?.provider ?? '', categories: active?.stats.categories ?? [], countries: active?.stats.countries ?? [] });
   if (location?.provider==='nc' && location.payload?._index_partial) {
@@ -44,7 +50,7 @@ export async function detail(env: Env, db: Database, slug: string, refresh=false
       });
     } catch { console.warn('Catalog metadata enrichment deferred'); }
   }
-  return { ...result, slug }; // Keep the stable public ID used by favorites and resume.
+  return { ...result, slug }; // Description/artwork/episodes all come from the provider.
 }
 export function movieJson(movie: Row) {
   return { slug: movie.slug, name: movie.name, poster_url: movie.poster_url, year: movie.year };

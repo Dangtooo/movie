@@ -81,6 +81,7 @@ async def cached_page(client,store,generation,provider,number):
 
 
 async def primary_snapshot(primary,store,generation,job,status):
+    # DEPRECATED: retained only for explicit legacy tests/maintenance, never scheduled.
     first=await cached_page(primary,store,generation,'kk',1)
     pages=first.pagination.totalPages
     if not pages or not first.items:raise IncompleteImport('Missing primary pagination')
@@ -234,43 +235,28 @@ async def build(primary,secondary,store,status):
 
 
 async def sync_once(service):
-    engine=service.store.factory.kw['bind']
-    with engine.connect() as lock:
-        postgres=engine.dialect.name=='postgresql'
-        if postgres:
-            acquired=lock.scalar(text('SELECT pg_try_advisory_lock(43918101)'));lock.commit()
-            if not acquired:return None
+    """Default pipeline: parallel provider staging -> offline dedup -> publish sources."""
+    from .catalog_jobs import catalog_lock
+    from .catalog_pipeline import cycle
+    with catalog_lock(service.store.factory) as acquired:
+        if not acquired:return None
         service.sync_status.update(syncing=True,error=None)
-        service.primary.rate_interval=service.secondary.rate_interval=.16
         try:
-            from .catalog_index import build_index
-            from .recommendations import refresh_home
-            try:await refresh_home(service.primary,service.store)
-            except Exception:log.warning('Homepage snapshot deferred; previous recommendations retained')
-            return await build_index(service.primary,service.secondary,service.store,service.sync_status)
+            return await cycle(service)
         finally:
-            service.primary.rate_interval=service.secondary.rate_interval=0
             service.sync_status['syncing']=False
-            if postgres:
-                lock.execute(text('SELECT pg_advisory_unlock(43918101)'));lock.commit()
 
 
 async def background_sync(service,interval):
-    while True:
-        state=await asyncio.to_thread(service.store.state)
-        from .catalog_index import index_checkpoint
-        checkpoint=await asyncio.to_thread(index_checkpoint,service.store) or await asyncio.to_thread(service.store.checkpoint)
-        unfinished=bool(checkpoint and not checkpoint.get('done'))
-        updated=state['updated_at'] if state else None
-        if updated and updated.tzinfo is None:updated=updated.replace(tzinfo=timezone.utc)
-        age=(datetime.now(timezone.utc)-updated).total_seconds() if updated else interval
-        if not unfinished and age<interval:
-            await asyncio.sleep(max(1,interval-age));continue
+    from .config import settings
+    while settings.catalog_autosync and settings.catalog_ingest_in_web:
         try:
-            result=await sync_once(service)
-            await asyncio.sleep(30 if result is None else interval)
-        except asyncio.CancelledError:raise
-        except Exception:
-            service.sync_status.update(phase='retrying',error='Đang chờ thử lại các phần lỗi; tiến độ và phim đã thêm được giữ.')
-            log.exception('Import paused; checkpoints and published additions retained')
-            await asyncio.sleep(60)
+            await sync_once(service)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            service.sync_status.update(phase='deferred',error='Đang chờ thử lại các phần lỗi; tiến độ và phim đã thêm được giữ.')
+            log.warning('Staged cycle deferred (%s); checkpoints retained',type(error).__name__)
+        # No one-minute block retry loop. Each provider's durable breaker is checked
+        # before any physical request, even after process/runner restart.
+        await asyncio.sleep(max(1,interval))

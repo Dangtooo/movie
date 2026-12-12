@@ -96,6 +96,7 @@ def retained_metadata(movie, old):
 
 
 async def build_index(primary, secondary, original_store, status):
+    # DEPRECATED: the default sync path is now catalog_pipeline.cycle.
     store=IndexStore(original_store)
     saved=await asyncio.to_thread(store.checkpoint)
     if saved and not saved.get("done"):

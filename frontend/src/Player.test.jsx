@@ -84,6 +84,17 @@ describe('player lifecycle and persistence', () => {
     expect(body).not.toHaveProperty('position');
     expect(body).not.toHaveProperty('duration');
   });
+  it('explains embed-only sources and provides recovery without claiming the remote player works',async()=>{
+    const onRefreshSource=vi.fn(),onEpisodes=vi.fn();
+    const {container}=await mount({episode:{...episode,link_m3u8:''},onRefreshSource,onEpisodes});
+    expect(container.querySelector('video')).toBeNull();expect(mocks.instances).toHaveLength(0);
+    expect(container.querySelector('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-presentation');
+    fireEvent.click(screen.getByText('Khung phát trống hoặc không xem được?'));
+    expect(screen.getByText(/không có link video trực tiếp/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Làm mới nguồn'}));expect(onRefreshSource).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button',{name:'Đổi server / tập'}));expect(onEpisodes).toHaveBeenCalledOnce();
+    for(const [,options] of api.mock.calls){const body=JSON.parse(options.body);expect(body).not.toHaveProperty('position');expect(body).not.toHaveProperty('duration');}
+  });
   it('prefers hls.js filtering even when native HLS is available', async () => {
     native='maybe';await mount();expect(mocks.instances).toHaveLength(1);expect(mocks.instances[0].loadSource).toHaveBeenCalledWith(episode.link_m3u8);
   });

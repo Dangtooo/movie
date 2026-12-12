@@ -4,6 +4,7 @@ import math
 
 from fastapi import HTTPException
 from sqlalchemy import select, func, insert, delete
+from itertools import islice
 
 from .db import CatalogEntry, CatalogState, now
 from .catalog_checkpoint import CheckpointMixin
@@ -79,8 +80,9 @@ class CatalogStore(CheckpointMixin):
         with self.factory() as db, db.begin():
             previous = db.get(CatalogState, "active")
             keep = [generation] + ([previous.generation] if previous else [])
-            for offset in range(0, len(entries), 500):
-                db.execute(insert(CatalogEntry), entries[offset:offset + 500])
+            stream = iter(entries)
+            while batch := list(islice(stream, 500)):
+                db.execute(insert(CatalogEntry), batch)
             if previous:
                 previous.generation, previous.updated_at, previous.stats = generation, now(), stats
             else:
@@ -99,21 +101,25 @@ class UnifiedCatalog:
 
     async def detail(self, slug, refresh=False):
         location = await asyncio.to_thread(self.store.lookup, slug)
+        from .source_policy import SourceGuard
+        async def guarded(provider,slug):
+            client = self.primary if provider=='kk' else self.secondary
+            guard=SourceGuard(self.store.factory,provider);guard.attach(client)
+            return await guard.call(client,lambda:client.detail(slug,**({'refresh':True} if refresh else {})))
         if location:
-            client = self.primary if location["provider"] == "kk" else self.secondary
-            result = await client.detail(location["source_slug"],**({"refresh":True} if refresh else {}))
+            result = await guarded(location['provider'],location['source_slug'])
             if location["provider"]=="nc":
                 try:await asyncio.to_thread(self.store.enrich,location["source_slug"],result)
                 except Exception:pass  # Index enrichment must not prevent opening a movie.
         else:
             try:
-                result = await self.primary.detail(slug,**({"refresh":True} if refresh else {}))
+                result = await guarded('kk',slug)
             except HTTPException as exc:
                 if exc.status_code != 404:
                     raise
-                result = await self.secondary.detail(slug,**({"refresh":True} if refresh else {}))
-        # Public IDs never change with a source's slug, and private progress uses this same ID.
-        return result.model_copy(update={"slug": slug})
+                result = await guarded('nc',slug)
+        # Description/artwork/cast are provider metadata; TMDB cache is not consulted.
+        return result.model_copy(update={'slug':slug})
 
     async def artwork(self, slug):
         location = await asyncio.to_thread(self.store.lookup, slug)
@@ -133,6 +139,10 @@ class UnifiedCatalog:
         return await self.primary.get(*args, **kwargs)
 
     async def status(self):
+        from .catalog_pipeline import pipeline_status
+        return await asyncio.to_thread(pipeline_status,self)
+
+    async def legacy_status(self):
         state = await asyncio.to_thread(self.store.state)
         from .catalog_index import index_checkpoint
         job = await asyncio.to_thread(index_checkpoint,self.store) or await asyncio.to_thread(self.store.checkpoint)
