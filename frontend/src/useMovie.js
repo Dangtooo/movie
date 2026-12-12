@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, getSessionVersion } from './api';
+import { directPlayback } from './directPlayback';
 
 // Tab memory only. Never put signed playback data in storage or a shared HTTP cache.
 const cache=new Map(), pending=new Map();
@@ -11,9 +12,15 @@ function remember(key,value) {
 }
 function load(key,slug,fresh,session) {
   if(pending.has(key))return pending.get(key);
-  // A modal can unmount while Watch is mounting. Let the bounded request finish
-  // so both consumers can share it, but never schedule a retry without a viewer.
-  const job=api('/movies/'+encodeURIComponent(slug)+(fresh?'?refresh=1':''))
+  // Playback always starts with an authenticated route lookup, even after a
+  // cached modal. The metadata and short-lived playback caches never overlap.
+  const job=api('/movies/'+encodeURIComponent(slug)+'/info')
+    .then(info=>{
+      if(session!==getSessionVersion())throw new DOMException('Phiên đã đổi','AbortError');
+      if(info?.slug!==slug)throw new Error('Dữ liệu phim không khớp. Vui lòng thử lại.');
+      if(fresh&&!info.infoReady)cache.delete(session+':info:'+slug);
+      return fresh?directPlayback(info):info;
+    })
     .then(data=>{
       if(data?.slug!==slug)throw new Error('Dữ liệu phim không khớp. Vui lòng thử lại.');
       if(session===getSessionVersion())remember(key,{data,at:Date.now()});
@@ -28,7 +35,7 @@ function load(key,slug,fresh,session) {
 }
 
 export function useMovie(slug,enabled=true,{fresh=false}={}) {
-  const session=getSessionVersion(),key=session+':'+slug;
+  const session=getSessionVersion(),key=session+(fresh?':play:':':info:')+slug;
   const [manual,setManual]=useState(null);
   const [state,setState]=useState(null);
   useEffect(()=>{
@@ -39,8 +46,7 @@ export function useMovie(slug,enabled=true,{fresh=false}={}) {
     const force=manual?.key===key;
     const cached=cache.get(key);
     const playable=cached?.data?.episodes?.some(s=>s.server_data?.some(e=>e.link_m3u8||e.link_embed));
-    // Reuse a just-opened title for Play, but never the long-lived descriptive
-    // cache. Explicit refresh always obtains new URLs.
+    // A short remount may reuse its own links. Explicit refresh bypasses this.
     if(!force && cached?.data && Date.now()-cached.at<(fresh?(playable?20000:0):900000)) {
       show({...idle,data:cached.data});
     } else {
@@ -50,7 +56,7 @@ export function useMovie(slug,enabled=true,{fresh=false}={}) {
         try {
           const limit=cache.get(key)?.error;
           if(limit?.retryAt>Date.now())throw limit;
-          const data=await load(key,slug,fresh||force,session);
+          const data=await load(key,slug,fresh,session);
           show({...idle,data});
         } catch(error) {
           if(!live())return;
@@ -58,7 +64,7 @@ export function useMovie(slug,enabled=true,{fresh=false}={}) {
           if(error.code!=='SOURCE_RATE_LIMITED'||!Number.isFinite(left)||left<=0) {
             show({...idle,error:error.message});return;
           }
-          const auto=!retried&&left<=60000;
+          const auto=!error.manualOnly&&!retried&&left<=60000;
           const tick=()=>{
             if(!live())return;
             const ms=error.retryAt-Date.now();

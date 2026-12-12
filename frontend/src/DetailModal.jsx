@@ -47,7 +47,7 @@ function Contents({ selected }) {
           <h3>Nội dung phim</h3>
           {resource.loading && !resource.waiting && !movie.content && <p className="muted" role="status">Đang tải thông tin…</p>}
           {(resource.error || resource.waiting) && <State {...resource}/>}
-          <p className="detail-overview">{movie.content || (!resource.loading && !resource.error ? 'Nguồn chưa có mô tả cho phim này.' : '')}</p>
+          <p className="detail-overview">{movie.content || (!resource.loading && !resource.error ? (movie.infoReady===false?'Thông tin phim đang được cập nhật. Bạn vẫn có thể bấm Xem phim.':'Nguồn chưa có mô tả cho phim này.') : '')}</p>
         </section>
         <dl className="detail-facts">
           {!!movie.country?.length && <div><dt>Quốc gia</dt><dd>{movie.country.map(c=>c.name).join(', ')}</dd></div>}

@@ -19,14 +19,10 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
 it('uses a genuine high-resolution landscape with responsive candidates',()=>{
-  artworkApi.mockReturnValue({data:{backdrops:[{url:'https://image.tmdb.org/t/p/original/hd.jpg',srcset:'https://image.tmdb.org/t/p/w1280/hd.jpg 1280w, https://image.tmdb.org/t/p/original/hd.jpg 3840w'}]}});
-  const view=render(<HeroBackdrop movie={{...movies[0],slug:'hd'}}/>),image=view.container.querySelector('img');
+  const backdrops=[{url:'https://image.tmdb.org/t/p/original/hd.jpg',srcset:'https://image.tmdb.org/t/p/w1280/hd.jpg 1280w, https://image.tmdb.org/t/p/original/hd.jpg 3840w'}];
+  const view=render(<HeroBackdrop movie={{...movies[0],slug:'hd',backdrops}}/>),image=view.container.querySelector('img');
   expect(image.getAttribute('src')).toContain('/original/hd.jpg');expect(image.getAttribute('srcset')).toContain('3840w');expect(image.getAttribute('sizes')).toContain('144vh');
-  expect(artworkApi).toHaveBeenCalledWith('/movies/hd/images');
-  artworkApi.mockReturnValue({data:null});
-  const next=render(<HeroBackdrop movie={{...movies[0],slug:'hd'}}/>);
-  expect(artworkApi).toHaveBeenLastCalledWith(null);
-  expect(next.container.querySelector('img').getAttribute('src')).toContain('/original/hd.jpg');
+  expect(artworkApi).not.toHaveBeenCalled();
   fireEvent.error(image);expect(image.getAttribute('src')).toBe(movies[0].thumb_url);expect(image.getAttribute('srcset')).toBeNull();
 });
 it('keeps the source image available when optional artwork is missing',()=>{

@@ -3,25 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ChevronLeft, ChevronRight, Info, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { HERO_INTERVAL } from './config';
-import { useApi } from './api';
 import { useDetailModal } from './ModalContext';
 import { Meta } from './components';
 import { youtubeId } from './media';
 import Trailer from './Trailer';
 
-// Keep only public image metadata, not episode URLs, across rotations.
-const backdrops=new Map();
 export function HeroBackdrop({ movie, reduced }) {
-  const saved=backdrops.get(movie.slug);
-  const cached=saved?.until>Date.now()?saved.data:null;
-  const artwork=useApi(cached?null:'/movies/'+encodeURIComponent(movie.slug)+'/images');
-  useEffect(()=>{
-    if(!artwork.data?.backdrops?.length)return;
-    if(backdrops.size>=24)backdrops.delete(backdrops.keys().next().value);
-    backdrops.set(movie.slug,{data:artwork.data,until:Date.now()+15*60000});
-  },[movie.slug,artwork.data]);
   const [failed,setFailed]=useState([]);
-  const candidates=[...((cached||artwork.data)?.backdrops||[]), ...[movie.thumb_url,movie.poster_url,'/placeholder.svg'].filter(Boolean).map(url=>({url}))];
+  const candidates=[...(movie.backdrops||[]), ...[movie.thumb_url,movie.poster_url,'/placeholder.svg'].filter(Boolean).map(url=>({url}))];
   const image=candidates.find(item=>!failed.includes(item.url))||{url:'/placeholder.svg'};
   return <img src={image.url} srcSet={image.srcset} sizes="(max-aspect-ratio: 7/5) 144vh, 108vw" alt="" fetchPriority="high" decoding="async" className={!reduced?'ken-burns':''} onError={image.url==='/placeholder.svg'?undefined:()=>setFailed(previous=>[...previous,image.url])}/>;
 }
