@@ -1,8 +1,10 @@
+import csv
 import gzip
+import psycopg
 import pytest
-from sqlalchemy import select, text, create_engine
+from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
-from app.db import Base, CatalogEntry, CatalogState, SourceItem, ViewerProfile, Movie, Favorite, now
+from app.db import CatalogEntry, CatalogState, SourceItem, ViewerProfile, Movie, Favorite, now
 from app.ingest import stage_cards
 from app.schemas import MovieCard
 from app.dedup import deduplicate
@@ -32,9 +34,6 @@ def seed(engine,primary,secondary):
 def pair(database):
     if database.dialect.name!='postgresql':
         pytest.skip('PostgreSQL backup, advisory transaction and isolation')
-    local=create_engine('sqlite://')
-    Base.metadata.create_all(local)
-    seed(local,[('shared','Old'),('new','New')],[('alias','New'),('supplement','Supplement')])
     seed(database,[('shared','Cloud'),('cloud-only','Unique')],[('old-alias','New')])
     with sessionmaker(database).begin() as db:
         db.add(CatalogState(key='ingest:nc',generation='job',stats={'next_page':359}))
@@ -42,9 +41,13 @@ def pair(database):
         db.add(Movie(id=1,slug='shared',name='Cloud'))
         db.flush()
         db.add(Favorite(profile_id='viewer',movie_id=1))
-    with local.connect() as src:
+    with database.begin() as src:
+        transfer.prepare_scratch(src)
+        with sessionmaker(src,join_transaction_mode='rollback_only').begin() as db:
+            for provider,items in [('kk',[('shared','Old'),('new','New')]),
+                                   ('nc',[('alias','New'),('supplement','Supplement')])]:
+                stage_cards(db,provider,[MovieCard(slug=s,name=n,year=2024) for s,n in items],now())
         yield src,database
-    local.dispose()
 
 
 def test_transfer_repeat_and_preservation(pair,tmp_path):
@@ -67,6 +70,28 @@ def test_transfer_repeat_and_preservation(pair,tmp_path):
     with gzip.open(next(tmp_path.glob('*.gz')),'rt') as backup:
         data=backup.read()
         assert 'catalog_entries' in data and 'viewer' not in data
+
+
+def test_backup_interruption_is_not_marked_complete_and_retry_works(pair,tmp_path,monkeypatch):
+    src,target=pair
+    before=transfer.merge(src,target)
+    original=psycopg.ServerCursor.fetchmany
+    def cancel(cursor,size=None):
+        if cursor.name=='backup_source_items':
+            raise psycopg.errors.QueryCanceled('test cancellation')
+        return original(cursor,size)
+    with monkeypatch.context() as patch:
+        patch.setattr(psycopg.ServerCursor,'fetchmany',cancel)
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            transfer.merge(src,target,apply=True,folder=tmp_path)
+    assert list(tmp_path.glob('*.partial')) and not list(tmp_path.glob('*.gz'))
+    assert transfer.merge(src,target)==before
+    monkeypatch.setattr(transfer,'BATCH',1)
+    transfer.merge(src,target,apply=True,folder=tmp_path)
+    with gzip.open(next(tmp_path.glob('*.gz')),'rt',encoding='utf8') as backup:
+        names=[row[0] for row in csv.reader(backup)]
+    assert names.count('source_items')==names.count('catalog_entries')==3
+    assert names.count('active')==1 and names.count('source_titles')>=3
 
 
 def test_failure_after_publication_rolls_back_everything(pair,tmp_path,monkeypatch):

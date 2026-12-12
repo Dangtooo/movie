@@ -1,6 +1,7 @@
 """Merge missing Docker source metadata into an existing Cinevo Supabase catalog."""
 import argparse
 import getpass
+import csv
 import gzip
 import logging
 from pathlib import Path
@@ -12,7 +13,7 @@ from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from app.db import CatalogEntry, CatalogState, SourceItem, engine, now
+from app.db import CatalogEntry, CatalogState, SourceItem, SourceTitle, engine, now
 from app.dedup import deduplicate
 from app.ingest import BATCH, stage_cards
 from app.schemas import MovieCard
@@ -62,25 +63,101 @@ def missing(local, remote, *, write=False):
                     counts[provider] += stage_cards(db,provider,cards,stamp,missing_only=True) if write else len(cards)
                 if page%25==0:
                     print(provider,'đã kiểm tra',page*BATCH,'thiếu',counts[provider],flush=True)
-        print('Đã thêm' if write else 'Thiếu ở staging',provider,counts[provider],flush=True)
+        print('Đã chuẩn bị trên Docker' if write else 'Thiếu ở staging',provider,counts[provider],flush=True)
     return counts
 
 
-def backup(conn, folder):
+def backup(conn, folder, scratch):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / ('supabase-catalog-'+now().strftime('%Y%m%dT%H%M%S%fZ')+'.csv.gz')
-    with gzip.open(path,'xb') as out, conn.connection.driver_connection.cursor() as cur:
-        # Tagged JSON rows inside CSV. No account, session, library or provider cache tables.
-        with cur.copy("""COPY (
-            SELECT 'active',row_to_json(a) FROM catalog_state a WHERE a.key='active'
-            UNION ALL SELECT 'catalog_entries',row_to_json(c) FROM catalog_entries c
-                JOIN catalog_state a ON a.generation=c.generation AND a.key='active'
-            UNION ALL SELECT 'source_items',row_to_json(s) FROM source_items s
-            UNION ALL SELECT 'source_titles',row_to_json(t) FROM source_titles t
-        ) TO STDOUT WITH (FORMAT CSV)""") as stream:
-            for block in stream:
-                out.write(block)
+    partial = path.with_suffix('.gz.partial')
+    tables = {
+        'active': "catalog_state x WHERE key='active'",
+        'catalog_entries': "catalog_entries x WHERE generation=(SELECT generation FROM catalog_state WHERE key='active')",
+        'source_items': 'source_items x',
+        'source_titles': 'source_titles x',
+    }
+    print('Sao lưu theo lô. statement_timeout:',conn.scalar(text('SHOW statement_timeout')),flush=True)
+    with gzip.open(partial,'xt',encoding='utf8',newline='',compresslevel=1) as out:
+        writer = csv.writer(out,lineterminator='\n')
+        for name, relation in tables.items():
+            expected = conn.scalar(text('SELECT count(*) FROM '+relation))
+            count = 0
+            # A named cursor issues separate FETCH statements. Slow network transfer
+            # no longer consumes a single COPY statement's entire time allowance.
+            with conn.connection.driver_connection.cursor(name='backup_'+name) as cur:
+                cur.execute('SELECT row_to_json(x)::text FROM '+relation)
+                while batch := cur.fetchmany(BATCH):
+                    writer.writerows((name,row[0]) for row in batch)
+                    if name in ('source_items','source_titles'):
+                        payload = '['+','.join(row[0] for row in batch)+']'
+                        scratch.execute(text(f'INSERT INTO pg_temp.{name} SELECT * FROM '
+                            f'json_populate_recordset(NULL::pg_temp.{name}, CAST(:rows AS json))'),{'rows':payload})
+                    count += len(batch)
+                    if count % (BATCH*20)==0:
+                        print('Backup',name,count,'/',expected,flush=True)
+            if count != expected:
+                raise Stop('Sao lưu thiếu dòng. Chưa nhập.')
+            print('Backup',name,count,'/',expected,flush=True)
+    partial.replace(path)
     print('Backup metadata:',path.name,flush=True)
+
+
+def prepare_scratch(scratch):
+    # Separate connection; all writes shadow Docker's real catalog and disappear at commit.
+    for name in ('source_items','source_titles'):
+        scratch.execute(text(f'CREATE TEMP TABLE {name} (LIKE {name} INCLUDING INDEXES) ON COMMIT DROP'))
+        if not scratch.scalar(text(f"SELECT to_regclass('{name}')=to_regclass('pg_temp.{name}')")):
+            raise Stop('Không thể tạo bảng tạm an toàn.')
+
+
+def copy_delta(scratch,conn,expected):
+    # Only send final rows, not repeated rewrites of pending/duplicate/dirty states.
+    # The live publisher detects missing cards even when the source row is clean.
+    for provider in ('kk','nc'):
+        total=0
+        query=text("""SELECT s.* FROM pg_temp.source_items s
+            LEFT JOIN pg_temp.original o USING(provider,slug)
+            WHERE s.provider=:provider AND o.slug IS NULL ORDER BY s.slug""")
+        with scratch.execute(query,{'provider':provider},execution_options={'yield_per':BATCH}) as result:
+            for batch in result.mappings().partitions(BATCH):
+                rows=[dict(row,dirty=False) for row in batch]
+                conn.execute(SourceItem.__table__.insert(),rows)
+                titles=scratch.execute(select(SourceTitle.__table__).where(SourceTitle.provider==provider,
+                    SourceTitle.slug.in_([r['slug'] for r in rows]))).mappings().all()
+                if titles:
+                    conn.execute(SourceTitle.__table__.insert(),[dict(t) for t in titles])
+                total+=len(rows)
+                if total%(BATCH*20)==0:
+                    print('Đã gửi',provider,total,flush=True)
+        if total!=expected[provider]:
+            raise Stop('Số dòng gửi không khớp. Hủy giao dịch.')
+    changes=text("""SELECT s.slug,s.status,s.matched_to,s.match_method
+        FROM pg_temp.source_items s JOIN pg_temp.original o USING(provider,slug)
+        WHERE s.provider='nc' AND (s.status,s.matched_to,s.match_method)
+        IS DISTINCT FROM (o.status,o.matched_to,o.match_method)""")
+    with scratch.execute(changes,execution_options={'yield_per':BATCH}) as result:
+        for batch in result.mappings().partitions(BATCH):
+            conn.execute(text("""UPDATE source_items SET status=:status,matched_to=:matched_to,
+                match_method=:match_method,dirty=true WHERE provider='nc' AND slug=:slug"""),
+                [dict(row) for row in batch])
+
+
+def plan_and_copy(local, conn, folder, scratch):
+    prepare_scratch(scratch)
+    backup(conn,folder,scratch)
+    scratch.execute(text('ANALYZE pg_temp.source_items, pg_temp.source_titles'))
+    scratch.execute(text("""CREATE TEMP TABLE original ON COMMIT DROP AS
+        SELECT provider,slug,status,matched_to,match_method FROM pg_temp.source_items"""))
+    factory=sessionmaker(scratch,expire_on_commit=False,join_transaction_mode='rollback_only')
+    added=missing(local,factory,write=True)
+    if sum(added.values()):
+        print('Đang lọc trùng trên bảng tạm Docker...',flush=True)
+        scratch.execute(text('ANALYZE pg_temp.source_items, pg_temp.source_titles'))
+        deduplicate(factory,all=True)
+        print('Đang gửi phần thiếu lên Supabase...',flush=True)
+        copy_delta(scratch,conn,added)
+    return added
 
 
 def merge(local, target, *, apply=False, folder=None, expected=None):
@@ -96,16 +173,13 @@ def merge(local, target, *, apply=False, folder=None, expected=None):
             raise Stop('Catalog đích đã thay đổi. Kiểm tra lại trước khi nhập.')
         print('Đích:',before,'MiB toàn DB:',conn.scalar(text('SELECT pg_database_size(current_database())/1048576')),flush=True)
         remote = sessionmaker(conn,expire_on_commit=False,join_transaction_mode='rollback_only')
-        if apply:
-            backup(conn,folder)
-        added = missing(local,remote,write=apply)
-        if not apply or not sum(added.values()):
+        if not apply:
+            return (generation,before),missing(local,remote)
+        with local.engine.begin() as scratch:
+            added=plan_and_copy(local,conn,folder,scratch)
+        if not sum(added.values()):
             return (generation,before),added
-        print('Đang lọc trùng và xuất bản...',flush=True)
-        # The planner cannot auto-analyze these new rows before commit. In particular
-        # the NC candidate population may have grown by an order of magnitude.
-        conn.execute(text('ANALYZE source_items, source_titles'))
-        deduplicate(remote,all=True)
+        print('Đang xuất bản và kiểm tra. Chưa commit, không đóng cửa sổ.',flush=True)
         result = publish(remote)
         current, after = inventory(conn)
         collision = conn.scalar(select(CatalogEntry.public_slug).where(CatalogEntry.generation==generation)
@@ -152,4 +226,7 @@ if __name__=='__main__':
     except Stop as error:
         sys.exit(str(error))
     except Exception as error:
+        cause=getattr(error,'orig',error)
+        if getattr(cause,'sqlstate',None)=='57014':
+            sys.exit('Truy vấn bị hủy (57014). Không xác nhận hoàn tất. Kiểm tra dòng tiến độ cuối và chạy chế độ chỉ đọc.')
         sys.exit('Không thể hoàn tất: '+type(error).__name__+'. Kiểm tra kết nối và chạy lại dry-run. Không gửi URI.')

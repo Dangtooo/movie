@@ -22,6 +22,12 @@ cd backend
 - Dựng DB thiếu dữ liệu từ một phần metadata Docker: 31.423 phim (30.716 KK + 707 NC). Bù 32.483 dòng NC gốc, sau lọc trùng được 46.112 phim (30.716 KK + 15.396 NC). Kiểm tra lại thiếu 0 khóa. Lọc trùng và publish thêm lần nữa vẫn 46.112. Checksum theo nguồn, slug gốc, ID công khai và trạng thái hiển thị trùng Docker trên 64.599 dòng kể cả alias.
 - DB thử tăng từ 117 lên 345 MiB. Đây không phải dự báo dung lượng Supabase: còn phụ thuộc dữ liệu cũ, các generation, chỉ mục và dung lượng tạm. Chưa ghi vào DB thật trong lần thử này.
 
+## Nếu bản cũ báo QueryCanceled trước “Backup metadata”
+
+Bản cũ dùng một câu COPY lớn cho cả kho, nên nếu bị ngắt có thể để lại file .csv.gz không đủ dữ liệu. Không dùng file dở đó để khôi phục. Bản mới đọc từng lô 300 dòng bằng cursor, so sánh số dòng mỗi bảng và chỉ đổi tên .partial khi hoàn tất. Không tăng hay tắt statement_timeout của Supabase. Nếu bị ngắt, xem dòng tiến độ cuối, không gửi chuỗi kết nối.
+
+Bản mới lọc trùng trong bảng tạm của kết nối Docker riêng rồi chỉ gửi phần thiếu và cập nhật phân loại thay đổi. Không thay đổi catalog thật trên Docker. Test PostgreSQL 16 đặt statement_timeout=5s với 34.278 dòng staging ban đầu, bù 13 KK và 30.308 NC: 46.112 phim hiển thị, kiểm tra lại thiếu 0, dung lượng DB thử 175 → 252 MiB. Đây là mô phỏng cùng số lượng, không phải bản sao production hay cam kết về quota. Test hủy giữa source_items xác nhận không xuất file hoàn chỉnh, không ghi phim và chạy lại thành công.
+
 ## Phạm vi và kiểm tra
 
 - Nguồn là `source_items` đang hiện diện, gồm cả alias. Chỉ lấy các trường `MovieCard` theo `(provider, slug)` gốc. Không đọc tài khoản hay chép kho video, tập, mật khẩu, token, phiên, lịch sử, yêu thích, checkpoint hay cooldown.
