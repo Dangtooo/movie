@@ -1,7 +1,7 @@
 """Offline, bounded SQL deduplication. Only resolve_ambiguous may use the network."""
 import asyncio
 import logging
-from sqlalchemy import select, update, and_, or_, exists, func, case, literal
+from sqlalchemy import select, update, and_, or_, exists, func, case, literal, any_
 from .db import SourceItem, SourceTitle, now
 from .ingest import stage_card, BATCH
 from .source_policy import SourceGuard
@@ -24,13 +24,17 @@ def compatible_sql(kk, nc):
         or_(kk.c.kind!='movie',nc.c.kind!='movie',strong,kk.c.sequel.is_not_distinct_from(nc.c.sequel)))
 
 
-def same_title(kk, nc, provider='kk'):
+def same_title(kk, nc, provider='kk', *, postgres=False):
     left = SourceTitle.__table__.alias('kt')
     right = SourceTitle.__table__.alias('nt')
     # Find the small indexed title candidate set FIRST. Correlating an EXISTS
     # per primary row otherwise scans the whole provider for every missing-ID film.
     candidates=select(left.c.slug).select_from(left.join(right,left.c.title==right.c.title)).where(
         left.c.provider==provider,right.c.provider=='nc',right.c.slug==nc.c.slug).correlate(nc)
+    # PG may otherwise re-evaluate the semi-join for each candidate in a year.
+    # An array of slugs for this one NC row supports a (provider,slug) index lookup.
+    if postgres:
+        return kk.c.slug == any_(func.array(candidates.scalar_subquery()))
     return kk.c.slug.in_(candidates)
 
 
@@ -38,7 +42,7 @@ def deduplicate(factory, *, all=False, slugs=None):
     table = SourceItem.__table__
     kk = table.alias('primary_item')
     base = and_(kk.c.provider=='kk',kk.c.present.is_(True),compatible_sql(kk,table))
-    title = same_title(kk,table)
+    title = same_title(kk,table,postgres=factory.kw['bind'].dialect.name=='postgresql')
     rules = [
         ('tmdb',and_(table.c.tmdb_id!='',table.c.tmdb_type!='',kk.c.tmdb_id==table.c.tmdb_id,kk.c.tmdb_type==table.c.tmdb_type)),
         ('imdb',and_(table.c.imdb_id!='',kk.c.imdb_id==table.c.imdb_id)),
@@ -82,6 +86,7 @@ def deduplicate_secondary(factory):
     matched_to stays reserved for KK; NC-only duplicate aliases keep their own URL.
     """
     t=SourceItem.__table__;candidate=t.alias('nc_candidate')
+    title=same_title(candidate,t,'nc',postgres=factory.kw['bind'].dialect.name=='postgresql')
     better=or_(and_(candidate.c.modified.is_not(None),t.c.modified.is_(None)),
         candidate.c.modified>t.c.modified,
         and_(candidate.c.modified.is_not_distinct_from(t.c.modified),candidate.c.slug<t.c.slug))
@@ -91,7 +96,7 @@ def deduplicate_secondary(factory):
         ('tmdb',and_(t.c.tmdb_id!='',t.c.tmdb_type!='',candidate.c.tmdb_id==t.c.tmdb_id,candidate.c.tmdb_type==t.c.tmdb_type)),
         ('imdb',and_(t.c.imdb_id!='',candidate.c.imdb_id==t.c.imdb_id)),
         ('slug_year',and_(t.c.year.is_not(None),candidate.c.year==t.c.year,candidate.c.norm_slug==t.c.norm_slug)),
-        ('title_year',and_(t.c.year.is_not(None),candidate.c.year==t.c.year,same_title(candidate,t,'nc')))]
+        ('title_year',and_(t.c.year.is_not(None),candidate.c.year==t.c.year,title))]
     cursor=None
     inspected=0
     while True:
@@ -104,18 +109,31 @@ def deduplicate_secondary(factory):
                 else:query=query.where(or_(t.c.modified<stamp,t.c.modified.is_(None),and_(t.c.modified==stamp,t.c.slug>slug)))
             batch=db.execute(query.order_by(t.c.modified.desc().nulls_last(),t.c.slug).limit(BATCH)).all()
             if not batch:return
-            for slug,stamp,tmdb_id,tmdb_type,imdb_id,year in batch:
-                for method,condition in rules:
-                    if method=='tmdb' and not (tmdb_id and tmdb_type):continue
-                    if method=='imdb' and not imdb_id:continue
-                    if method in ('slug_year','title_year') and year is None:continue
-                    winner=select(candidate.c.slug).where(base,condition).order_by(
-                        candidate.c.modified.desc().nulls_last(),candidate.c.slug).limit(1).correlate(t).scalar_subquery()
-                    found=db.scalar(select(winner).select_from(t).where(t.c.provider=='nc',t.c.slug==slug))
-                    if found:
-                        db.execute(update(t).where(t.c.provider=='nc',t.c.slug==slug).values(
-                            status='duplicate',matched_to=None,match_method=method,dirty=True))
+            # Fetch first candidates in batches, not one remote roundtrip per rule per film.
+            # A winner hidden earlier in this page cannot represent another title.
+            candidates=[]
+            for method,condition in rules:
+                keys=[r.slug for r in batch if (r.tmdb_id and r.tmdb_type if method=='tmdb'
+                    else r.imdb_id if method=='imdb' else r.year is not None)]
+                if not keys:continue
+                winner=select(candidate.c.slug).where(base,condition).order_by(
+                    candidate.c.modified.desc().nulls_last(),candidate.c.slug).limit(1).correlate(t).scalar_subquery()
+                found=dict(db.execute(select(t.c.slug,winner).where(t.c.provider=='nc',t.c.slug.in_(keys))).all())
+                candidates.append((method,condition,found))
+            hidden={}
+            for row in batch:
+                for method,condition,found in candidates:
+                    match=found.get(row.slug)
+                    if match in hidden:
+                        alternate=select(candidate.c.slug).where(base,condition,candidate.c.slug.not_in(list(hidden))).order_by(
+                            candidate.c.modified.desc().nulls_last(),candidate.c.slug).limit(1).correlate(t).scalar_subquery()
+                        match=db.scalar(select(alternate).select_from(t).where(t.c.provider=='nc',t.c.slug==row.slug))
+                    if match:
+                        hidden[row.slug]=method
                         break
+            if hidden:
+                db.execute(update(t).where(t.c.provider=='nc',t.c.slug.in_(hidden)).values(
+                    status='duplicate',matched_to=None,match_method=case(hidden,value=t.c.slug),dirty=True))
             cursor=(batch[-1][1],batch[-1][0])
         inspected+=len(batch)
         log.info('Dedup checkpoint phase=nc-only inspected=%s',inspected)
