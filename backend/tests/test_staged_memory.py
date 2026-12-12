@@ -7,7 +7,7 @@ from app.db import SourceItem,SourceTitle,TmdbItem,CatalogState,now
 from app.identity import normalized_identity,title_keys
 from app.schemas import MovieCard
 from app.dedup import deduplicate
-from app.catalog_publish import publish
+from app.source_publish import publish
 
 SIZE=int(os.getenv('STAGED_STRESS_ITEMS','0'))
 
@@ -36,4 +36,4 @@ def test_streaming_scale(database):
     assert deduplicate(factory)['duplicates']==SIZE
     assert publish(factory)['total']==SIZE
     assert publish(factory)['total']==SIZE
-    print('Staging rows:',SIZE*2,'canonical cards:',SIZE,'peak RSS KiB:',resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    print('Staging rows:',SIZE*2,'provider cards:',SIZE,'peak RSS KiB:',resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)

@@ -187,7 +187,7 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
     status=await (await request('/catalog-status',{cookie:firstCookie})).json() as any;
     expect(status.syncing).toBe(false);
   });
-  it('overlays canonical TMDB metadata without replacing provider episodes or public IDs',async()=>{
+  it('uses provider metadata and ignores a retained TMDB cache without changing public IDs',async()=>{
     const slug='film-1234567890abcdef12345678';
     const row=(await db.query("SELECT payload FROM catalog_entries WHERE source_slug='nc-original'")).rows[0];
     await db.query("UPDATE catalog_entries SET payload=$1 WHERE source_slug='nc-original'",
@@ -195,7 +195,8 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
     await db.query('INSERT INTO tmdb_items(media_type,tmdb_id,season,payload,updated_at) VALUES($1,$2,$3,$4,now())',
       ['movie','900',-1,{name:'TMDB Canonical',content:'TMDB overview',actor:['Official actor'],tmdb_type:'movie',tmdb_id:'900'}]);
     const movie=await (await request('/movies/'+slug,{cookie:firstCookie})).json() as any;
-    expect(movie).toMatchObject({slug,name:'TMDB Canonical',content:'TMDB overview',actor:['Official actor']});
+    expect(movie).toMatchObject({slug,name:'Phim bổ sung',content:'',actor:[]});
+    expect(movie.name).not.toBe('TMDB Canonical');
     expect(movie.episodes[0].server_data[0].link_m3u8).toBeTruthy();
     expect(sourceCalls.at(-1)).toMatchObject({slug:'nc-original',provider:'nc'});
   });
@@ -207,7 +208,7 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
       VALUES('nc','staged','{}','','','','','staged','staged','','pending',now(),now(),'pending')`);
     const status=await (await request('/catalog-status',{cookie:firstCookie})).json() as any;
     expect(status.cooldown.nc).toMatchObject({active:true,last_error_status:403});
-    expect(status.providers.nc.next_page).toBe(18);expect(status.tmdb.pending).toBe(1);
+    expect(status.providers.nc.next_page).toBe(18);expect(status.tmdb).toEqual({enabled:false});
     const before=sourceCalls.length;
     const blocked=await request('/movies/film-1234567890abcdef12345678?refresh=1',{cookie:firstCookie});
     expect(blocked.status).toBe(503);expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
