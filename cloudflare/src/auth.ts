@@ -55,6 +55,7 @@ async function throttle(c: Ctx, email: string) {
   if (blocked) throw new ApiError(429, 'Bạn thử quá nhiều lần. Vui lòng đợi rồi thử lại.', { 'Retry-After': String(blocked) });
 }
 async function mergeGuest(c: Ctx, target: string) {
+  if(c.env.PERSONAL_ONLY==='true')return;
   const guest = cookie(c.req.raw, 'viewer'); if (guest.length !== 36) return;
   const db = c.get('db');
   const rows = await db.query(`SELECT id FROM viewer_profiles p WHERE id=$1 AND NOT retired

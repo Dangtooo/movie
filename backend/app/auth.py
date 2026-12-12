@@ -96,6 +96,7 @@ def resolve_viewer(request: Request, response: Response, db: DB):
 
 
 def merge_guest(request, db, target):
+    if settings.personal_only:return
     guest = valid_guest(request, db)
     if not guest:
         return

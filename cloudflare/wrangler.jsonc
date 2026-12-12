@@ -14,9 +14,9 @@
   },
   "hyperdrive": [{
     "binding": "DB",
-    "id": "1413bd9079e04fe1ba45aa82012cda7a"
+    "id": "6a6ab2e2228d4d5c9dc1cf968266f583"
   }],
   "services": [{ "binding": "SOURCES", "service": "cinevo-sources" }],
-  "vars": { "SESSION_DAYS": "14" },
+  "vars": { "SESSION_DAYS": "14", "PERSONAL_ONLY": "true" },
   "observability": { "enabled": true }
 }

@@ -3,6 +3,7 @@ export interface Env {
   SOURCES: Fetcher;
   ASSETS: Fetcher;
   SESSION_DAYS?: string;
+  PERSONAL_ONLY?: string;
 }
 export type Row = Record<string, any>;
 export type Account = { id: string; email: string; name: string; profile_id: string; password_hash?: string };

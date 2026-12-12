@@ -107,5 +107,6 @@ class CheckpointMixin:
             self._save_job(db,generation,{**job,'done':True,'phase':'complete'},key=checkpoint_key)
             if cleanup_cache:
                 db.execute(delete(CatalogCache).where(CatalogCache.generation!=generation,
+                                                      CatalogCache.generation!='movie-info-v1',
                                                       CatalogCache.updated_at<now()-timedelta(days=2)))
             return stats

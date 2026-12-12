@@ -12,6 +12,7 @@ from .db import (get_db, ViewerProfile, Movie, Favorite, WatchProgress, insert_f
 from .kkphim import KKPhimClient
 from .nguonc import NguonCClient
 from .catalog import CatalogStore, UnifiedCatalog
+from .movie_info import movie_info, with_hero_info, remember_verified
 from .catalog_sync import background_sync
 from .db import SessionLocal
 from .schemas import MovieArtwork, MovieList, MovieDetail, ProgressInput
@@ -20,6 +21,10 @@ from .auth import router as auth_router, resolve_viewer, require_account
 
 @asynccontextmanager
 async def lifespan(app):
+    if settings.personal_only:
+        try:yield
+        finally:engine.dispose()
+        return
     client = KKPhimClient(settings.kkphim_base_url)
     secondary = NguonCClient(settings.nguonc_base_url)
     app.state.kk = client
@@ -80,7 +85,10 @@ async def same_origin_writes(request, call_next):
         origin = request.headers.get("origin")
         if origin and urlparse(origin).netloc != request.headers.get("host"):
             return JSONResponse({"detail": "Yêu cầu khác nguồn bị từ chối."}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @app.get("/api/health")
@@ -117,7 +125,7 @@ def recommendations(db: DB):
     from .recommendations import empty_home
     from .db import CatalogState
     row=db.get(CatalogState,'home')
-    return row.stats if row else empty_home()
+    return with_hero_info(db,row.stats) if row else empty_home()
 
 
 @protected.get("/api/discovery")
@@ -137,6 +145,14 @@ async def movies(request: Request, page: int = Query(1, ge=1, le=100000),
                  sort_type: Literal["asc", "desc"] = "desc",
                  limit: int = Query(24, ge=1, le=64)):
     return await source(request).listing(page, keyword.strip(), type, category, country, year, sort_field, sort_type, limit)
+
+
+@protected.get("/api/movies/{slug}/info")
+def info(slug: Slug, db: DB):
+    result=movie_info(db,slug)
+    if result is None:
+        raise HTTPException(404,"Không tìm thấy phim trong kho.")
+    return result
 
 
 @protected.get("/api/movies/{slug}/images", response_model=MovieArtwork)
@@ -167,7 +183,8 @@ def favorites(profile: Viewer, db: DB):
 
 @protected.put("/api/favorites/{slug}")
 async def add_favorite(slug: Slug, request: Request, profile: Viewer, db: DB):
-    movie = store_movie(db, await source(request).detail(slug))
+    indexed=movie_info(db,slug)
+    movie = store_movie(db, MovieDetail(**indexed) if indexed else await source(request).detail(slug))
     stmt = insert_for(db, Favorite).values(profile_id=profile, movie_id=movie.id, created_at=now())
     db.execute(stmt.on_conflict_do_nothing(index_elements=["profile_id", "movie_id"]))
     db.commit()
@@ -196,20 +213,31 @@ def movie_library(slug: Slug, profile: Viewer, db: DB):
 
 @protected.post("/api/progress/{slug}")
 async def save_progress(slug: Slug, body: ProgressInput, request: Request, profile: Viewer, db: DB):
-    detail = await source(request).detail(slug)
-    server = next((s for s in detail.episodes if s.id == body.server), None)
-    episode = next((e for e in server.server_data if e.slug == body.episode_slug), None) if server else None
-    if episode is None or not (episode.link_m3u8 or episode.link_embed):
-        raise HTTPException(422, "Server hoặc tập không có nguồn phát hợp lệ.")
-    movie = store_movie(db, detail)
+    known=db.execute(select(Movie,WatchProgress).join(WatchProgress).where(Movie.slug==slug,
+        WatchProgress.profile_id==profile,WatchProgress.server==body.server,
+        WatchProgress.episode_slug==body.episode_slug)).first()
+    if known:
+        movie,previous=known
+        episode_name=previous.episode_name
+    else:
+        detail = await source(request).detail(slug)
+        server = next((s for s in detail.episodes if s.id == body.server), None)
+        episode = next((e for e in server.server_data if e.slug == body.episode_slug), None) if server else None
+        if episode is None or not (episode.link_m3u8 or episode.link_embed):
+            raise HTTPException(422, "Server hoặc tập không có nguồn phát hợp lệ.")
+        movie = store_movie(db, detail)
+        episode_name=episode.name
+        # Optional metadata must not roll back the viewer's progress.
+        with suppress(Exception), db.begin_nested():
+            remember_verified(db,detail)
     import time
     # Event order, not arrival order. A newer deliberate seek backwards remains valid.
     version = body.event_version if body.event_version is not None else time.time_ns() // 1000
     values = dict(event_version=version, profile_id=profile, movie_id=movie.id, server=body.server,
-                  episode_slug=body.episode_slug, episode_name=episode.name,
+                  episode_slug=body.episode_slug, episode_name=episode_name,
                   position=body.position or 0, duration=body.duration or 0,
                   completed=False, updated_at=now())
-    update = {"event_version": version, "episode_name": episode.name, "updated_at": values["updated_at"]}
+    update = {"event_version": version, "episode_name": episode_name, "updated_at": values["updated_at"]}
     if body.position is not None:
         duration = body.duration or 0
         position = min(body.position, duration) if duration else body.position
@@ -240,4 +268,8 @@ def continue_watching(profile: Viewer, db: DB):
     return {"items": [{**movie_json(m), "progress": progress_json(p)} for m, p in rows]}
 
 
-app.include_router(protected)
+if settings.personal_only:
+    from .personal import router as personal_router
+    app.include_router(personal_router)
+else:
+    app.include_router(protected)

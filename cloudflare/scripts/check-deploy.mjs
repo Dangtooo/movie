@@ -7,7 +7,7 @@ const text = await readFile(path,'utf8');
 const config = JSON.parse(text.split('\n').filter(line => !/^\s*\/\//.test(line)).join('\n'));
 const id = config.hyperdrive?.find(x => x.binding==='DB')?.id;
 if (!id || !/^(?!0{32}$)[a-f0-9]{32}$/i.test(id))
-  stop('Fill your Hyperdrive ID in cloudflare/wrangler.jsonc first. See docs/DEPLOY_CLOUDFLARE.md.');
+  stop('Fill your Hyperdrive ID in cloudflare/wrangler.jsonc first. Use a NEW personal database. See docs/LIVE_PERSONAL.md.');
 // Query through Wrangler's existing login. Never print its response or origin credentials.
 const cli = new URL('../node_modules/wrangler/bin/wrangler.js',import.meta.url);
 const result = spawnSync(process.execPath,[fileURLToPath(cli),

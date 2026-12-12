@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api, getSessionVersion } from './api';
+import { getSessionVersion } from './api';
+import { routeFor } from './liveCatalog';
+import { directPlayback } from './directPlayback';
 
 // Tab memory only. Never put signed playback data in storage or a shared HTTP cache.
 const cache=new Map(), pending=new Map();
@@ -9,11 +11,9 @@ function remember(key,value) {
   if(cache.size>=100)cache.delete(cache.keys().next().value);
   cache.set(key,value);
 }
-function load(key,slug,fresh,session) {
+function load(key,slug,force,session) {
   if(pending.has(key))return pending.get(key);
-  // A modal can unmount while Watch is mounting. Let the bounded request finish
-  // so both consumers can share it, but never schedule a retry without a viewer.
-  const job=api('/movies/'+encodeURIComponent(slug)+(fresh?'?refresh=1':''))
+  const job=directPlayback(routeFor(slug),force)
     .then(data=>{
       if(data?.slug!==slug)throw new Error('Dữ liệu phim không khớp. Vui lòng thử lại.');
       if(session===getSessionVersion())remember(key,{data,at:Date.now()});
@@ -28,7 +28,7 @@ function load(key,slug,fresh,session) {
 }
 
 export function useMovie(slug,enabled=true,{fresh=false}={}) {
-  const session=getSessionVersion(),key=session+':'+slug;
+  const session=getSessionVersion(),key=session+':movie:'+slug;
   const [manual,setManual]=useState(null);
   const [state,setState]=useState(null);
   useEffect(()=>{
@@ -38,10 +38,7 @@ export function useMovie(slug,enabled=true,{fresh=false}={}) {
     const show=value=>{if(live())setState({key,fresh,...value});};
     const force=manual?.key===key;
     const cached=cache.get(key);
-    const playable=cached?.data?.episodes?.some(s=>s.server_data?.some(e=>e.link_m3u8||e.link_embed));
-    // Reuse a just-opened title for Play, but never the long-lived descriptive
-    // cache. Explicit refresh always obtains new URLs.
-    if(!force && cached?.data && Date.now()-cached.at<(fresh?(playable?20000:0):900000)) {
+    if(!force && cached?.data && Date.now()-cached.at<300000) {
       show({...idle,data:cached.data});
     } else {
       const run=async(retried=false)=>{
@@ -50,7 +47,7 @@ export function useMovie(slug,enabled=true,{fresh=false}={}) {
         try {
           const limit=cache.get(key)?.error;
           if(limit?.retryAt>Date.now())throw limit;
-          const data=await load(key,slug,fresh||force,session);
+          const data=await load(key,slug,force,session);
           show({...idle,data});
         } catch(error) {
           if(!live())return;
@@ -58,7 +55,7 @@ export function useMovie(slug,enabled=true,{fresh=false}={}) {
           if(error.code!=='SOURCE_RATE_LIMITED'||!Number.isFinite(left)||left<=0) {
             show({...idle,error:error.message});return;
           }
-          const auto=!retried&&left<=60000;
+          const auto=!error.manualOnly&&!retried&&left<=60000;
           const tick=()=>{
             if(!live())return;
             const ms=error.retryAt-Date.now();

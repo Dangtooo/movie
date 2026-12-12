@@ -5,13 +5,14 @@ from fastapi import FastAPI, Request
 from pydantic import BaseModel, Field, ValidationError
 from .auth_inputs import LoginInput, RegisterInput
 from .schemas import ProgressInput
+from .personal_input import validate as validate_personal
 from .kkphim import KKPhimClient, UpstreamError
 from .nguonc import NguonCClient
 from .identity import fold
 
 
 class SourceRequest(BaseModel):
-    operation: Literal["listing", "detail", "artwork", "catalog", "discovery", "fold", "credentials", "progress_input"]
+    operation: Literal["listing", "detail", "artwork", "catalog", "discovery", "fold", "credentials", "progress_input", "personal_input"]
     refresh: bool = False
     signup: bool = False
     slug: str = Field(default="", max_length=300)
@@ -39,6 +40,11 @@ def create_source_app(transport=None):
 
     @app.post("/internal")
     async def dispatch(body: SourceRequest, request: Request):
+        if body.operation == "personal_input":
+            try:return validate_personal(body.slug,body.params)
+            except (ValueError,TypeError):
+                from fastapi import HTTPException
+                raise HTTPException(422,"Thông tin phim không hợp lệ.") from None
         if body.operation == "progress_input":
             try:
                 return ProgressInput.model_validate(body.params).model_dump()

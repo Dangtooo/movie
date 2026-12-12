@@ -11,7 +11,7 @@ import Favorites from './pages/Favorites';
 import Detail from './pages/Detail';
 import Watch from './pages/Watch';
 import RouteScroll from './RouteScroll';
-import { useApi } from './api';
+import { useLive } from './useLive';
 import { AuthProvider, useAuth } from './AuthContext';
 import LandingPage from './landing/LandingPage';
 import AccessGate from './AccessGate';
@@ -31,7 +31,7 @@ function PublicPages(){const {pathname}=useLocation();return <><LandingPage mode
 function Shell(){
   const location=useLocation(),reduced=useReducedMotion(),modal=useDetailModal();
   const landing=(location.pathname==='/'&&!new URLSearchParams(location.search).has('q'))||['/dang-nhap','/dang-ky'].includes(location.pathname);
-  const catalogs=useApi(landing?null:'/catalogs');
+  const catalogs=useLive(landing?null:'/catalogs');
   useEffect(()=>{if(modal.selected && modal.selected.hash!==window.location.hash)modal.close();},[location.key]);
   if(landing)return <><LandingPage mode={location.pathname==='/dang-ky'?'register':location.pathname==='/dang-nhap'?'login':'welcome'}/><RouteScroll/></>;
   const watch=location.pathname.startsWith('/watch/')||location.pathname.startsWith('/xem/');

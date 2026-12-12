@@ -6,6 +6,8 @@ import { authenticate, cookie, currentAccount, requireAccount, sessionCookie, us
 import { tokenHash } from './passwords';
 import { detail, lookup, movieJson, progressJson, source, storeMovie } from './source';
 import { catalogs, catalogStatus, listing } from './catalog';
+import { card } from './cards';
+import { personal } from './personal';
 import { jsonBody, slug } from './validation';
 
 export const app = new Hono<AppEnv>();
@@ -50,6 +52,10 @@ app.post('/api/auth/logout',async c => {
   c.header('Set-Cookie','viewer=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',{ append:true });
   return c.json({ user:null });
 });
+app.use('/api/*',async (c,next)=>{
+  if(c.env.PERSONAL_ONLY==='true')return personal(c);
+  await next();
+});
 const protectedPaths = ['/api/viewer','/api/catalogs','/api/catalog-status','/api/featured','/api/discovery','/api/recommendations',
   '/api/movies','/api/movies/*','/api/favorites','/api/favorites/*','/api/library/*','/api/progress/*','/api/continue'];
 for (const path of protectedPaths) app.use(path,async (c,next) => {
@@ -62,10 +68,34 @@ app.get('/api/catalog-status',async c => c.json(await catalogStatus(c.get('db'))
 app.get('/api/featured',async c => c.json(await source(c.env,{ operation:'listing' })));
 app.get('/api/recommendations',async c => {
   const snapshot=await c.get('db').query("SELECT stats FROM catalog_state WHERE key='home'");
-  return c.json(snapshot[0]?.stats ?? {ready:false,hero:[],featured:[],new_movies:[],new_series:[],animation:[],television:[],recent:[],selection:'editorial',generatedAt:null});
+  const home=snapshot[0]?.stats ?? {ready:false,hero:[],featured:[],new_movies:[],new_series:[],animation:[],television:[],recent:[],selection:'editorial',generatedAt:null};
+  if(home.hero?.length) {
+    const rows=await c.get('db').query(`SELECT e.public_slug,i.payload FROM catalog_entries e JOIN catalog_cache i
+      ON i.generation='movie-info-v1' AND i.provider=e.provider AND i.cache_key=e.source_slug
+      WHERE e.generation=(SELECT generation FROM catalog_state WHERE key='active') AND e.public_slug=ANY($1::text[])`,
+      [home.hero.slice(0,6).map((m:any)=>m.slug)]);
+    for(const row of rows) {
+      const m=home.hero.find((item:any)=>item.slug===row.public_slug);
+      if(m)for(const key of ['content','trailer_url','backdrops'])if(row.payload[key])m[key]=row.payload[key];
+    }
+  }
+  return c.json(home);
 });
 app.get('/api/discovery',async c => c.json(await source(c.env,{ operation:'discovery' })));
 app.get('/api/movies',async c => c.json(await listing(c.env,c.get('db'),new URL(c.req.url))));
+app.get('/api/movies/:slug/info',async c => {
+  const id=slug(c.req.param('slug'));
+  const row=(await c.get('db').query(`SELECT e.provider,e.source_slug,e.payload,i.payload AS info FROM catalog_entries e
+    LEFT JOIN catalog_cache i ON i.generation='movie-info-v1' AND i.provider=e.provider AND i.cache_key=e.source_slug
+    WHERE e.generation=(SELECT generation FROM catalog_state WHERE key='active') AND e.public_slug=$1 LIMIT 1`,[id]))[0];
+  if(!row)throw new ApiError(404,'Không tìm thấy phim trong kho.');
+  const result=card(row.payload),info=row.info??{};
+  for(const key of ['content','actor','director','status','episode_total','time','trailer_url','age_rating',
+      'rating','rating_source','category','country','type','lang','quality','episode_current']) {
+    if(info[key]&&(!result[key]||result[key].length===0))result[key]=info[key];
+  }
+  return c.json({...result,slug:id,provider:row.provider,sourceSlug:row.source_slug,infoReady:!!info.ready});
+});
 app.get('/api/movies/:slug/images',async c => {
   const id = slug(c.req.param('slug')); const location = await lookup(c.get('db'),id);
   return c.json(location && location.provider !== 'kk' ? { backdrops:[] }
@@ -160,6 +190,22 @@ app.post('/api/progress/:slug',async c => {
       [c.get('account')!.profile_id,stored.id,body.server,body.episode_slug,episode.name,version,position,duration,completed]);
     return !!rows.length;
   });
+  if(accepted && !known && name===undefined) {
+    // Use the trusted validation result once; do not accept metadata from clients
+    // or overwrite a richer scheduled record. Progress was already committed.
+    const info:Record<string,unknown>={ready:true};
+    for(const key of ['content','actor','director','episode_total','status','trailer_url','time','age_rating',
+      'rating','rating_source','category','country','type','lang','quality','episode_current']) {
+      if(movie[key]&&movie[key].length!==0)info[key]=movie[key];
+    }
+    try {
+      await db.query(`INSERT INTO catalog_cache(generation,provider,cache_key,payload,updated_at)
+        SELECT 'movie-info-v1',provider,source_slug,$1,now() FROM catalog_entries
+        WHERE generation=(SELECT generation FROM catalog_state WHERE key='active')
+        AND public_slug=$2 AND pg_database_size(current_database())<461373440
+        ON CONFLICT(generation,provider,cache_key) DO NOTHING`,[info,id]);
+    } catch {console.warn('Optional movie metadata deferred');}
+  }
   return c.json({ saved:accepted,event_version:version });
 });
 app.get('/api/continue',async c => {
