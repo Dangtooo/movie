@@ -6,14 +6,13 @@ import { Play, X } from 'lucide-react';
 import { useDetailModal } from './ModalContext';
 import { useMovie } from './useMovie';
 import { useApi } from './api';
-import { LikeButton, ListButton, Meta, Poster, State, useNear } from './components';
+import { LikeButton, ListButton, Meta, Poster, State } from './components';
 import { youtubeId } from './media';
 import Trailer from './Trailer';
 
 function SimilarCard({ movie }) {
-  const ref=useRef(null), near=useNear(ref,'100px'), resource=useMovie(movie.slug,near), modal=useDetailModal();
-  const full=resource.data || movie;
-  return <article ref={ref} className="similar-card"><button className="similar-trigger" aria-label={"Thông tin khác: "+full.name} onClick={e=>modal.open(full,e.currentTarget)}><Poster src={full.poster_url || full.thumb_url} className="portrait-poster" alt={full.name}/><h3>{full.name}</h3></button><div className="similar-body"><Meta movie={full} genres={false}/><ListButton movie={full}/>{full.content && <p>{full.content}</p>}</div></article>;
+  const modal=useDetailModal(),full=movie;
+  return <article className="similar-card"><button className="similar-trigger" aria-label={"Thông tin khác: "+full.name} onClick={e=>modal.open(full,e.currentTarget)}><Poster src={full.poster_url || full.thumb_url} className="portrait-poster" alt={full.name}/><h3>{full.name}</h3></button><div className="similar-body"><Meta movie={full} genres={false}/><ListButton movie={full}/>{full.content && <p>{full.content}</p>}</div></article>;
 }
 function Contents({ selected }) {
   const resource=useMovie(selected.movie.slug), movie=resource.data || selected.movie, modal=useDetailModal(), navigate=useNavigate();

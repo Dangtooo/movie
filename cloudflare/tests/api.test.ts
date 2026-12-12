@@ -269,7 +269,7 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
       expect(saved.cooldown_until).toBeNull();expect(saved.consecutive_errors).toBe(0);
       for(const code of [403,429]) {
         await db.query("UPDATE catalog_state SET stats=$1,updated_at=now()-interval '10 minutes' WHERE key=$2",
-          [{cooldown_until:until,last_error_status:code,consecutive_errors:1},key]);
+          [{cooldown_until:until,last_error_status:code,consecutive_errors:1,policy_version:3,last_retry_after_seconds:21600},key]);
         expect((await request('/movies/'+slug+'?refresh=1',{cookie:firstCookie})).status).toBe(503);
         expect(sourceCalls.length).toBe(before+1);
       }
@@ -287,6 +287,45 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
       expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(990);expect(calls).toBe(1);
       expect((await db.query("SELECT stats FROM catalog_state WHERE key='source:edge-detail:nc'")).rows[0].stats.last_error_reason).toBe('transport');
     } finally {env.SOURCES=original;await db.query("DELETE FROM catalog_state WHERE key='source:edge-detail:nc'");}
+  });
+  it('uses upstream 429 Retry-After rather than adding a six-hour interactive ban',async()=>{
+    const original=env.SOURCES;let calls=0;
+    env.SOURCES={fetch:async()=>{calls++;return new Response(JSON.stringify({detail:'Nguồn phim đang giới hạn yêu cầu. Vui lòng thử lại sau.'}),{
+      status:503,headers:{'Content-Type':'application/json','Retry-After':'57','X-Cinevo-Upstream-Status':'429'}});}} as unknown as Fetcher;
+    try {
+      expect((await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie})).status).toBe(503);
+      const blocked=await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie});
+      expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(40);
+      expect(Number(blocked.headers.get('Retry-After'))).toBeLessThan(90);expect(calls).toBe(1);
+      expect((await blocked.json() as any).code).toBe('SOURCE_RATE_LIMITED');
+    } finally {env.SOURCES=original;await db.query("DELETE FROM catalog_state WHERE key='source:edge-detail:nc'");}
+  });
+  it('saves repeat progress from the same validated account row without source requests',async()=>{
+    const original=env.SOURCES;let details=0;
+    env.SOURCES={fetch:async(url:any,init:any)=>{
+      if(JSON.parse(init.body).operation==='detail'){details++;return new Response(JSON.stringify({detail:'Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.'}),{status:503});}
+      return original.fetch(url,init);
+    }} as Fetcher;
+    try {
+      const body={server:detail.episodes[0].id,episode_slug:'1',event_version:50,position:110,duration:1000};
+      expect((await request('/progress/phim-thu',{cookie:firstCookie,body})).status).toBe(200);
+      expect((await request('/progress/phim-thu',{cookie:firstCookie,body:{...body,event_version:51,position:120}})).status).toBe(200);
+      expect(details).toBe(0);
+      // Another profile or a never-validated episode cannot borrow the existing row.
+      expect((await request('/progress/phim-thu',{cookie:secondCookie,body})).status).toBe(503);
+      expect((await request('/progress/phim-thu',{cookie:firstCookie,body:{...body,episode_slug:'unverified'}})).status).toBe(503);
+      expect(details).toBe(2);
+      const stored=(await request('/library/phim-thu',{cookie:firstCookie}));const lib=await stored.json() as any;
+      expect(lib.progress.find((p:any)=>p.episode_slug==='1')).toMatchObject({position:120,event_version:51});
+    } finally {env.SOURCES=original;}
+  });
+  it('bookmarks an indexed card without querying episode metadata',async()=>{
+    const before=sourceCalls.length;
+    expect((await request('/favorites/mua-dem',{method:'PUT',cookie:firstCookie})).status).toBe(200);
+    expect(sourceCalls.length).toBe(before);
+    const list=await (await request('/favorites',{cookie:firstCookie})).json() as any;
+    expect(list.items.some((m:any)=>m.slug==='mua-dem')).toBe(true);
+    await request('/favorites/mua-dem',{method:'DELETE',cookie:firstCookie});
   });
   it('handles duplicate registration races without orphan profiles',async () => {
     const before=Number((await db.query('SELECT count(*) AS n FROM viewer_profiles')).rows[0].n);
