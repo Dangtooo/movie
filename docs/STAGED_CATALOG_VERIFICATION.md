@@ -1,4 +1,14 @@
-# Kiểm chứng staged ingest + TMDB canonical catalog
+# Kiểm chứng staged ingest
+
+## Luồng hiện tại: chỉ metadata provider
+
+Theo yêu cầu mới, TMDB canonical/enrichment/discovery đã rút khỏi đường chạy mặc định. Hai collector chạy song song, sau đó SQL dedup (KK ưu tiên NC, có chống trùng NC-only) và publish metadata provider; phim thiếu TMDB ID vẫn được giữ. Ảnh/mô tả không lấy từ cache TMDB. Migrations/cache cũ không bị xóa để bảo toàn DB; bootstrap TMDB đã dừng và bị vô hiệu hóa.
+
+Các mục TMDB phía dưới là **biên bản lịch sử**, không mô tả logic hiện tại. README là hướng dẫn operator hiện hành.
+
+Kiểm chứng provider-only: **147 passed, 1 skipped** trên SQLite và PostgreSQL 16; **20 Workers**, **105 frontend** passed, TypeScript và hai deploy dry-run passed. Stress riêng: **46.000 staging rows → 23.000 provider cards**, container 512MiB, peak Python **113.940 KiB (~111MiB)**. Test mới chứng minh collect song song, không gọi TMDB dù còn key, không loại phim thiếu ID, không overlay cache TMDB và NC-only dedup ổn định.
+
+Đã backup local trước khi đổi read model vào `backups/cinevo-before-provider-20261212-060304.dump`. Local mode `sources` hiển thị **46.080 phim (30.697 KK + 15.383 NC)** từ dữ liệu đã lưu; collector hai nguồn đang backfill/làm mới, không đại diện đã đọc xong mọi trang live. Web/API/DB đều healthy sau restart frontend để refresh upstream DNS. Không thay đổi Supabase hay dữ liệu người dùng.
 
 Branch: `feat/staged-ingest-dedup`. Lượt kiểm thử ban đầu không sửa frontend/main, không deploy cloud hoặc migrate DB local chính/Supabase. Xem phần chạy local tiếp theo ở cuối.
 
