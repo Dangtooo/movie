@@ -8,8 +8,11 @@ async def discover(client, key):
     if not key:
         return {"configured": False, "trending": [], "popular": [], "top_rated": []}
     async def row(path, count, default_type):
+        token=key.strip()
+        bearer=token.startswith('eyJ') and token.count('.')==2
         payload = await client.get("https://api.themoviedb.org/3/" + path,
-                                   {"api_key": key, "language": "vi-VN"}, ttl=600)
+                                   {"language":"vi-VN",**({} if bearer else {"api_key":token})}, ttl=600,
+                                   **({'headers':{'Authorization':'Bearer '+token}} if bearer else {}))
         async def resolve(item, rank):
             kind = item.get("media_type", default_type)
             if kind not in ("tv", "movie"):

@@ -1,4 +1,4 @@
-"""Check the configured TMDB v3 key without printing it or touching the database."""
+"""Check a TMDB v3 API key or Read Access Token without printing it/touching DB."""
 import asyncio
 from app.config import settings
 from app.tmdb_catalog import TmdbClient

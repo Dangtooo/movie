@@ -1,6 +1,6 @@
 # Kiểm chứng staged ingest + TMDB canonical catalog
 
-Branch: `feat/staged-ingest-dedup`. Không sửa frontend/main, không deploy cloud hoặc migrate DB local chính/Supabase trong lượt này.
+Branch: `feat/staged-ingest-dedup`. Lượt kiểm thử ban đầu không sửa frontend/main, không deploy cloud hoặc migrate DB local chính/Supabase. Xem phần chạy local tiếp theo ở cuối.
 
 ## Kết quả
 
@@ -29,5 +29,12 @@ Branch: `feat/staged-ingest-dedup`. Không sửa frontend/main, không deploy cl
 - Không gọi thử quét thật NguonC đang bị chặn. 403/429 là cooldown, không bypass bằng IP/proxy/cookie.
 - Metadata có nguồn không chứng minh video phát được. Stream/server vẫn do upstream cung cấp khi mở, không proxy/tải video.
 - Cần attribution/tuân thủ điều khoản TMDB khi public. Không tuyên bố TMDB chứng thực sản phẩm.
+
+## Chạy local tiếp theo
+
+- Xác định credential local là Read Access Token. Đã thêm `Authorization: Bearer` cho token, giữ query auth cho API key v3; `/configuration` xác thực **thành công**. Token không được gửi sang KKPhim/NguonC hoặc ghi vào log.
+- 32 test targeted cho TMDB/discovery/source adapters passed, gồm test Bearer header không có token trong query URL và không truyền header sang provider.
+- Đã backup DB local vào `backups/cinevo-before-staged-20261211-194442.dump`, nâng local lên 0008 và chạy website ở `http://localhost:5173`, API 8001, DB host 15432. Không đụng Supabase.
+- Container `movie-tmdb-bootstrap` dùng metadata catalog local có sẵn để seed staging rồi resolve TMDB, giới hạn 512MiB. Không quét lại provider đang bị chặn; chưa tự activate catalog mới khi còn pending/chưa review.
 
 Lệnh operator, biến môi trường và cách chạy test Docker riêng nằm trong README, mục **Ingest / dedup / danh mục TMDB mới**.

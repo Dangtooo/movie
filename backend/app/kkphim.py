@@ -175,7 +175,7 @@ class KKPhimClient:
     async def close(self):
         await self.http.aclose()
 
-    async def get(self, path, params=None, ttl=0, detail=False):
+    async def get(self, path, params=None, ttl=0, detail=False, headers=None):
         key = (path, tuple(sorted((params or {}).items())))
         cached = self.cache.get(key)
         if cached and cached[0] > time.monotonic():
@@ -192,7 +192,7 @@ class KKPhimClient:
                             await asyncio.sleep(max(0, self.next_request-time.monotonic()))
                             self.next_request = time.monotonic()+self.rate_interval*random.uniform(1,1.3)
                     self.request_count += 1
-                    response = await self.http.get(path, params=params)
+                    response = await self.http.get(path, params=params, headers=headers)
                 if response.status_code == 403:
                     raise UpstreamError("Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.",
                                         403, {"Retry-After": response.headers["Retry-After"]} if "Retry-After" in response.headers else None)

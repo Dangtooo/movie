@@ -134,9 +134,9 @@ Listing hai nguồn → source_items/source_titles → dedup SQL offline
 | DELTA_MAX_PAGES | 100 khi order đã xác minh; 3 nếu không đáng tin |
 | TMDB_RESOLVE_LIMIT / TMDB_RATE_SECONDS | 500 mỗi batch / 0.3 |
 | TMDB_CACHE_DAYS / TMDB_RETRY_DAYS | 30 / 7 |
-| TMDB_KEY | API key v3, bắt buộc để xây danh mục canonical |
+| TMDB_KEY | API key v3 hoặc Read Access Token (Bearer), bắt buộc để xây danh mục canonical |
 
-`CATALOG_AUTOSYNC=false` tắt scheduler; `CATALOG_INGEST_IN_WEB=false` không tạo crawler trong web process, CLI vẫn chạy được. GitHub Actions cần secret **TMDB_KEY** riêng bên cạnh **CINEVO_DATABASE_URL**; Worker cinevo-sources vẫn cần runtime secret cho discovery. Không đặt `VITE_TMDB_KEY`, không gửi key/DSN vào chat/Git. Key được lọc khỏi HTTP logs.
+`CATALOG_AUTOSYNC=false` tắt scheduler; `CATALOG_INGEST_IN_WEB=false` không tạo crawler trong web process, CLI vẫn chạy được. GitHub Actions cần secret **TMDB_KEY** riêng bên cạnh **CINEVO_DATABASE_URL**; Worker cinevo-sources vẫn cần runtime secret cho discovery. Không đặt `VITE_TMDB_KEY`, không gửi key/DSN vào chat/Git. API key v3 dùng query auth; Read Access Token được gửi bằng `Authorization: Bearer`, không gửi token sang provider. Key được lọc khỏi HTTP logs.
 
 ### Chạy từng bước trên local (sau backup, không phải lệnh test)
 
@@ -189,7 +189,7 @@ docker stop cinevo-staged-test-pg
 
 Fixture đã chứng minh backfill 100 trang + 1 lượt vá, delta không đổi chỉ 1 request; đây **không phải cam kết mọi lượt live chỉ 1–3 request**. Stress chạy trong giới hạn 512MiB, peak Python RSS khoảng 111MiB (không tính PostgreSQL riêng); không suy ra Supabase/Render Free đủ quota/hiệu năng cho mọi kho thật. Theo dõi dung lượng staging + cache + index/WAL trước khi nhập lớn.
 
-TMDB live smoke trong lượt triển khai này nhận **401**, nên chưa chạy đối chiếu thật toàn kho, chưa đổi catalog local/Supabase. Sửa key rồi kiểm tra bằng `scripts.check_tmdb` trước. Kiểm tra quota/điều khoản và bổ sung attribution TMDB theo hướng dẫn của TMDB khi public; không tuyên bố được TMDB chứng thực.
+Live smoke ban đầu nhận **401** vì credential là Read Access Token nhưng bị gửi như API key v3. Đã hỗ trợ Bearer và kiểm tra xác thực thành công; vẫn kiểm tra bằng `scripts.check_tmdb` trước khi bootstrap. Không tự đổi catalog local/Supabase khi chưa hết pending và chưa xác nhận activation. Kiểm tra quota/điều khoản và bổ sung attribution TMDB theo hướng dẫn của TMDB khi public; không tuyên bố được TMDB chứng thực.
 
 ## Dữ liệu thật và TMDB_KEY
 

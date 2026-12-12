@@ -114,6 +114,22 @@ def test_tv_search_checks_season_year_not_only_series_first_air_year(database):
     asyncio.run(run())
 
 
+def test_read_access_token_uses_bearer_header_not_query_string():
+    token='eyJfixture.payload.signature'
+    seen=[]
+    def handle(request):
+        seen.append(request)
+        return httpx.Response(200,json={'images':{}})
+    async def run():
+        client=TmdbClient(token,httpx.MockTransport(handle))
+        await client.get('/configuration')
+        assert seen[0].headers['Authorization']=='Bearer '+token
+        assert 'api_key' not in seen[0].url.params
+        assert token not in str(seen[0].url)
+        await client.close()
+    asyncio.run(run())
+
+
 def test_missing_key_does_not_call_network_or_hide_pending_source(database):
     factory=setup(database,('nc',card('a')))
     result=asyncio.run(resolve_tmdb(factory,config=cfg()))

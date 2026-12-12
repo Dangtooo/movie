@@ -31,7 +31,12 @@ class RedactTmdbKey(logging.Filter):
 class TmdbClient(KKPhimClient):
     def __init__(self, key, transport=None):
         super().__init__('https://api.themoviedb.org/3', transport)
-        self.http.params = {'api_key':key.strip(), 'language':'vi-VN'}
+        key=key.strip()
+        self.http.params = {'language':'vi-VN'}
+        if key.startswith('eyJ') and key.count('.')==2:
+            self.http.headers['Authorization']='Bearer '+key
+        else:
+            self.http.params={'api_key':key,'language':'vi-VN'}
         self.rate_interval = 0 if transport is not None else settings.tmdb_rate_seconds
         logger = logging.getLogger('httpx')
         if not any(isinstance(f,RedactTmdbKey) for f in logger.filters):
