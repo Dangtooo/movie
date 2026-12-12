@@ -59,6 +59,19 @@ def test_transient_error_and_retry_after_remain_intact():
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "57"
     assert response.headers['X-Cinevo-Upstream-Status']=='429'
+    assert response.headers['X-Cinevo-Upstream-Reason']=='http'
+
+
+def test_private_diagnostics_distinguish_transport_and_invalid_response_without_echoing_details():
+    def network(request):raise httpx.ConnectError('never-echo-private-network-details')
+    response=private_client(network).post('/internal',json={'operation':'detail','slug':'phim-thu','provider':'kk'})
+    assert response.status_code==503
+    assert response.headers['X-Cinevo-Upstream-Reason']=='transport'
+    assert 'never-echo' not in response.text
+    response=private_client(lambda r:httpx.Response(200,text='<html>not metadata</html>')).post('/internal',json={'operation':'detail','slug':'phim-thu','provider':'kk'})
+    assert response.status_code==503
+    assert response.headers['X-Cinevo-Upstream-Reason']=='invalid_response'
+    assert '<html>' not in response.text
 
 
 def test_primary_outage_does_not_fall_back():

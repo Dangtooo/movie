@@ -7,7 +7,10 @@ export async function source(env: Env, body: Row): Promise<any> {
   let response:Response;
   try { response = await env.SOURCES.fetch('https://sources.internal/internal', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  }); } catch { throw new ApiError(503,'Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.'); }
+  }); } catch {
+    const error=new ApiError(503,'Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.');
+    error.code='SOURCE_SERVICE_UNAVAILABLE';throw error;
+  }
   if (!response.ok) {
     let detail = 'Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.';
     try { const data = await response.json() as Row; if (typeof data.detail === 'string') detail = data.detail; } catch {}
@@ -15,6 +18,10 @@ export async function source(env: Env, body: Row): Promise<any> {
     const error=new ApiError(response.status, detail, retry ? { 'Retry-After': retry } : {});
     const upstream=Number(response.headers.get('X-Cinevo-Upstream-Status'));
     if(upstream>=400&&upstream<=599)error.upstreamStatus=upstream;
+    const reason=response.headers.get('X-Cinevo-Upstream-Reason');
+    if(reason&&['transport','invalid_response','http'].includes(reason))error.upstreamReason=reason;
+    error.code=upstream===403?'SOURCE_ACCESS_BLOCKED':upstream===429?'SOURCE_RATE_LIMITED':
+      reason==='transport'?'SOURCE_UPSTREAM_NETWORK':reason==='invalid_response'?'SOURCE_UPSTREAM_RESPONSE_INVALID':'SOURCE_DETAIL_UNAVAILABLE';
     throw error;
   }
   return response.json();

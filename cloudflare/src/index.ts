@@ -12,7 +12,7 @@ export const app = new Hono<AppEnv>();
 app.onError((error,c) => {
   if (error instanceof ApiError) {
     for (const [key,value] of Object.entries(error.headers)) c.header(key,value);
-    return c.json({ detail:error.message },error.status as ContentfulStatusCode);
+    return c.json({ detail:error.message,...(error.code?{code:error.code}:{}) },error.status as ContentfulStatusCode);
   }
   // Don't expose SQL, provider responses or secrets through JSON or logs.
   console.error('Cinevo API request failed', { type:error.name });

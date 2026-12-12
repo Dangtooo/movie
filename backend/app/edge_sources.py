@@ -34,7 +34,8 @@ def create_source_app(transport=None):
     async def upstream_error(request, error):
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=error.status_code,content={'detail':error.detail},
-            headers={**(error.headers or {}),'X-Cinevo-Upstream-Status':str(error.upstream_status)})
+            headers={**(error.headers or {}),'X-Cinevo-Upstream-Status':str(error.upstream_status),
+                     'X-Cinevo-Upstream-Reason':error.reason})
 
     @app.post("/internal")
     async def dispatch(body: SourceRequest, request: Request):

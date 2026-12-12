@@ -247,8 +247,45 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
       for(let i=0;i<5;i++)expect((await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie})).status).toBe(503);
       expect(calls).toBe(5);
       const blocked=await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie});
-      expect(blocked.status).toBe(503);expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(21500);
+      expect(blocked.status).toBe(503);expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
+      expect(Number(blocked.headers.get('Retry-After'))).toBeLessThan(90);
+      const body=await blocked.json() as any;
+      expect(body.code).toBe('SOURCE_TEMPORARILY_UNAVAILABLE');expect(body.detail).not.toContain('đang chặn');
       expect(calls).toBe(5);
+    } finally {env.SOURCES=original;await db.query("DELETE FROM catalog_state WHERE key='source:edge-detail:nc'");}
+  });
+  it('recovers old generic six-hour 503 state without clearing genuine access blocks',async()=>{
+    const key='source:edge-detail:nc',slug='film-1234567890abcdef12345678';
+    const until=new Date(Date.now()+21600000-600000).toISOString();
+    await db.query("INSERT INTO catalog_state(key,generation,updated_at,stats) VALUES($1,'old',now()-interval '10 minutes',$2)",
+      [key,{cooldown_until:until,last_error_status:503,consecutive_errors:5}]);
+    try {
+      const before=sourceCalls.length;
+      const status=await (await request('/catalog-status',{cookie:firstCookie})).json() as any;
+      expect(status.detailCooldown.nc.active).toBe(false);
+      expect((await request('/movies/'+slug+'?refresh=1',{cookie:firstCookie})).status).toBe(200);
+      expect(sourceCalls.length).toBe(before+1);
+      const saved=(await db.query('SELECT stats FROM catalog_state WHERE key=$1',[key])).rows[0].stats;
+      expect(saved.cooldown_until).toBeNull();expect(saved.consecutive_errors).toBe(0);
+      for(const code of [403,429]) {
+        await db.query("UPDATE catalog_state SET stats=$1,updated_at=now()-interval '10 minutes' WHERE key=$2",
+          [{cooldown_until:until,last_error_status:code,consecutive_errors:1},key]);
+        expect((await request('/movies/'+slug+'?refresh=1',{cookie:firstCookie})).status).toBe(503);
+        expect(sourceCalls.length).toBe(before+1);
+      }
+    } finally {await db.query('DELETE FROM catalog_state WHERE key=$1',[key]);}
+  });
+  it('honors a transient Retry-After immediately and retains private reason only server-side',async()=>{
+    const original=env.SOURCES;let calls=0;
+    env.SOURCES={fetch:async()=>{calls++;return new Response(JSON.stringify({detail:'Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.'}),{
+      status:503,headers:{'Content-Type':'application/json','Retry-After':'1000','X-Cinevo-Upstream-Status':'503','X-Cinevo-Upstream-Reason':'transport'}});}} as unknown as Fetcher;
+    try {
+      const first=await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie});
+      expect((await first.json() as any).code).toBe('SOURCE_UPSTREAM_NETWORK');
+      expect(first.headers.has('X-Cinevo-Upstream-Reason')).toBe(false);
+      const blocked=await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie});
+      expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(990);expect(calls).toBe(1);
+      expect((await db.query("SELECT stats FROM catalog_state WHERE key='source:edge-detail:nc'")).rows[0].stats.last_error_reason).toBe('transport');
     } finally {env.SOURCES=original;await db.query("DELETE FROM catalog_state WHERE key='source:edge-detail:nc'");}
   });
   it('handles duplicate registration races without orphan profiles',async () => {
