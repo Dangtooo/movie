@@ -56,6 +56,7 @@ export async function catalogStatus(db: Database) {
   }
   const staged=Object.keys(providers).length>0 || !!(await state(db,'staged_seed'));
   return { ...job,catalogMode:active?.stats.catalogMode??'legacy',providers,cooldown,
+    seed:(await state(db,'seed:progress'))?.stats??{},
     sources:active?.stats.sources??{},duplicates:active?.stats.duplicates??0,ambiguous:active?.stats.ambiguous??0,
     tmdb:{enabled:false},tmdbConfigured:false,
     syncing:live.syncing ?? false,phase:live.phase ?? job.phase ?? 'idle',

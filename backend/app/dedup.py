@@ -1,10 +1,13 @@
 """Offline, bounded SQL deduplication. Only resolve_ambiguous may use the network."""
 import asyncio
+import logging
 from sqlalchemy import select, update, and_, or_, exists, func, case, literal
 from .db import SourceItem, SourceTitle, now
 from .ingest import stage_card, BATCH
 from .source_policy import SourceGuard
 from .config import settings
+
+log=logging.getLogger('uvicorn.error')
 
 
 def compatible_sql(kk, nc):
@@ -66,6 +69,7 @@ def deduplicate(factory, *, all=False, slugs=None):
             db.execute(update(table).where(work).values(status='included',matched_to=None,match_method=None,dirty=True))
         cursor = batch[-1]
         processed += len(batch)
+        log.info('Dedup checkpoint phase=kk-vs-nc processed=%s',processed)
     deduplicate_secondary(factory)
     return {'processed':processed, **dedup_counts(factory)}
 
@@ -89,6 +93,7 @@ def deduplicate_secondary(factory):
         ('slug_year',and_(t.c.year.is_not(None),candidate.c.year==t.c.year,candidate.c.norm_slug==t.c.norm_slug)),
         ('title_year',and_(t.c.year.is_not(None),candidate.c.year==t.c.year,same_title(candidate,t,'nc')))]
     cursor=None
+    inspected=0
     while True:
         with factory() as db,db.begin():
             query=select(t.c.slug,t.c.modified,t.c.tmdb_id,t.c.tmdb_type,t.c.imdb_id,t.c.year).where(t.c.provider=='nc',t.c.present.is_(True),
@@ -112,6 +117,8 @@ def deduplicate_secondary(factory):
                             status='duplicate',matched_to=None,match_method=method,dirty=True))
                         break
             cursor=(batch[-1][1],batch[-1][0])
+        inspected+=len(batch)
+        log.info('Dedup checkpoint phase=nc-only inspected=%s',inspected)
 
 
 def dedup_counts(factory):
