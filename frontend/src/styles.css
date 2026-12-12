@@ -310,6 +310,12 @@ svg { flex-shrink: 0; }
 .player-error .button { font-size: 15px; }
 .fallback-note { position: absolute; bottom: 22px; left: var(--gutter); z-index: 10; font-size: 13px; color: #bbb; padding: 7px 12px; background: #141414bb; border-radius: 4px; }
 .fallback-note button, .fallback-note a { margin-left: 18px; background: transparent; text-decoration: underline; color: #fff; }
+.fallback-note.embed-note { right: var(--gutter); max-width: 600px; max-height: 45dvh; overflow: auto; border-radius: 6px; font-size: 13px; }
+.embed-help { margin-top: 8px; }
+.embed-help summary { cursor: pointer; color: #fff; padding: 4px 0; }
+.embed-help p { margin: 8px 0; line-height: 1.5; color: #ddd; }
+.embed-help > div { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.fallback-note .embed-help button { margin-left: 0; min-height: 36px; }
 .video-player .filter-note { position:absolute;z-index:7;top:90px;left:var(--gutter);right:var(--gutter);color:#ddbf9d;font-size:12px;pointer-events:none; }
 .save-note { position: absolute; z-index: 7; bottom: 140px; left: var(--gutter); color: #ddbf9d; font-size: 12px; }
 .next-episode-toast { position: absolute; bottom: 145px; right: var(--gutter); z-index: 15; }
