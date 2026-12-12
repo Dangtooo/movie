@@ -5,7 +5,7 @@ import { beforeEach,afterEach,expect,it,vi } from 'vitest';
 import Hero, { HeroBackdrop } from './Hero';
 const { artworkApi }=vi.hoisted(()=>({artworkApi:vi.fn()}));
 vi.mock('./api',()=>({useApi:(...args)=>artworkApi(...args)}));
-vi.mock('./useMovie',()=>({useMovie:()=>({data:null,loading:false})}));
+vi.mock('./useMovie',()=>({useMovie:()=>{throw new Error('Hero must not request movie details');}}));
 vi.mock('./ModalContext',()=>({useDetailModal:()=>({selected:null,open:()=>{}})}));
 const movies=[{slug:'a',name:'Phim A',thumb_url:'https://image.test/a.jpg'},{slug:'b',name:'Phim B',thumb_url:'https://image.test/b.jpg'}];
 beforeEach(()=>{
@@ -20,9 +20,13 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
 it('uses a genuine high-resolution landscape with responsive candidates',()=>{
   artworkApi.mockReturnValue({data:{backdrops:[{url:'https://image.tmdb.org/t/p/original/hd.jpg',srcset:'https://image.tmdb.org/t/p/w1280/hd.jpg 1280w, https://image.tmdb.org/t/p/original/hd.jpg 3840w'}]}});
-  const view=render(<HeroBackdrop movie={movies[0]}/>),image=view.container.querySelector('img');
+  const view=render(<HeroBackdrop movie={{...movies[0],slug:'hd'}}/>),image=view.container.querySelector('img');
   expect(image.getAttribute('src')).toContain('/original/hd.jpg');expect(image.getAttribute('srcset')).toContain('3840w');expect(image.getAttribute('sizes')).toContain('144vh');
-  expect(artworkApi).toHaveBeenCalledWith('/movies/a/images');
+  expect(artworkApi).toHaveBeenCalledWith('/movies/hd/images');
+  artworkApi.mockReturnValue({data:null});
+  const next=render(<HeroBackdrop movie={{...movies[0],slug:'hd'}}/>);
+  expect(artworkApi).toHaveBeenLastCalledWith(null);
+  expect(next.container.querySelector('img').getAttribute('src')).toContain('/original/hd.jpg');
   fireEvent.error(image);expect(image.getAttribute('src')).toBe(movies[0].thumb_url);expect(image.getAttribute('srcset')).toBeNull();
 });
 it('keeps the source image available when optional artwork is missing',()=>{

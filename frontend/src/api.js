@@ -23,7 +23,11 @@ async function request(path, options = {}) {
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const error=new Error(typeof data.detail === 'string' ? data.detail : 'Không thể xử lý yêu cầu. Vui lòng thử lại.');
-    error.status=response.status;throw error;
+    error.status=response.status;
+    error.code=data.code;
+    const retry=response.headers?.get('Retry-After');
+    if(retry) error.retryAt=/^\d+$/.test(retry) ? Date.now()+Number(retry)*1000 : Date.parse(retry);
+    throw error;
   }
   return response.json();
 }
