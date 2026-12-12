@@ -16,10 +16,18 @@ export function detailCooldown(stats:Row,updatedAt:Date|string|undefined) {
   const recorded=Date.parse(stats.cooldown_until??'');
   if(!Number.isFinite(recorded))return 0;
   const code=Number(stats.cooldown_status??stats.last_error_status);
-  if([403,429].includes(code)||stats.policy_version===2||!(code>=500&&code<=599))return recorded;
+  if(code===403||stats.policy_version>=3)return recorded;
+  const updated=updatedAt instanceof Date?updatedAt.getTime():Date.parse(updatedAt??'');
+  if(code===429) {
+    // Old interactive policy replaced every Retry-After with at least six hours.
+    // Keep known/explicit longer limits; an unknown old default gets a conservative
+    // ten-minute recovery window, not repeated immediate retries.
+    if(stats.last_retry_after_seconds!=null||!Number.isFinite(updated)||recorded-updated>21660000)return recorded;
+    return Math.min(recorded,updated+600000);
+  }
+  if(stats.policy_version===2||!(code>=500&&code<=599))return recorded;
   // v1 classified five generic 503s as a six-hour access block. Reinterpret
   // only that old default; real 403/429 and explicitly longer waits stay intact.
-  const updated=updatedAt instanceof Date?updatedAt.getTime():Date.parse(updatedAt??'');
   if(!Number.isFinite(updated)||recorded-updated>21601000)return recorded;
   return Math.min(recorded,updated+300000);
 }
@@ -56,14 +64,15 @@ export async function detailPolicy<T>(db: Database,provider: string | undefined,
         values.last_error_message=error.message;
         values.last_error_reason=error.upstreamReason??error.code??'unknown';
         const retry=retrySeconds(error.headers['Retry-After'],Date.now());
+        values.last_retry_after_seconds=retry;
         if([403,429].includes(code)||failures>=5||retry>0) {
-          const delay=[403,429].includes(code)?21600:failures>=5?transientDelay(failures):0;
+          const delay=code===403?21600:code===429?(retry>0?0:60):failures>=5?transientDelay(failures):0;
           const nextUntil=Date.now()+1000*Math.max(delay,retry);
           if(nextUntil>=activeUntil)values.cooldown_status=code;
           values.cooldown_until=new Date(Math.max(activeUntil,nextUntil)).toISOString();
         }
       }
-      values.policy_version=2;
+      values.policy_version=3;
       // A concurrent in-flight success cannot clear an active access block.
       await db.query('UPDATE catalog_state SET stats=$1,updated_at=now() WHERE key=$2',[values,key]);
     });

@@ -4,7 +4,6 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Check, ChevronDown, Play, Plus, ThumbsUp } from 'lucide-react';
 import { useFavorites } from './FavoritesContext';
 import { useDetailModal } from './ModalContext';
-import { useMovie } from './useMovie';
 import { watchUrl } from './playback';
 
 export function useNear(ref, margin = '600px') {
@@ -48,8 +47,8 @@ export function Meta({ movie, genres = true }) {
 export function MovieCard({ movie, index = 0, rank, compact = false, onHover }) {
   const card = useRef(null), timers = useRef([]), modal = useDetailModal(), navigate = useNavigate(), reduced = useReducedMotion();
   const [preview, setPreview] = useState(false), [origin, setOrigin] = useState('center');
-  const detail = useMovie(movie.slug, preview);
-  const full = detail.data || movie;
+  // Hover/quick actions use the catalog card. Fetch detail only on explicit open/watch.
+  const full = movie;
   const clear = () => { timers.current.forEach(clearTimeout); timers.current = []; };
   const stop = () => { clear(); setPreview(false); onHover?.(null); };
   useEffect(() => () => clear(), []);

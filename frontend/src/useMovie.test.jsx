@@ -11,6 +11,14 @@ it('does not display or cache the previous response under a newly selected slug'
   useApi.mockReturnValue({data:{slug:'cache-b'},loading:false,error:''});rerender({slug:'cache-b'});
   expect(result.current.data.slug).toBe('cache-b');unmount();
 });
+it('keeps descriptive metadata warm across hero rotations without changing watch freshness',()=>{
+  const now=vi.spyOn(Date,'now').mockReturnValue(1000000);
+  useApi.mockReturnValue({data:{slug:'hero-cached'},loading:false,error:''});
+  const {rerender,unmount,result}=renderHook(()=>useMovie('hero-cached'));
+  now.mockReturnValue(1120000);rerender();
+  expect(result.current.data.slug).toBe('hero-cached');expect(useApi).toHaveBeenLastCalledWith(null);
+  unmount();now.mockRestore();
+});
 it('bypasses metadata cache when fresh playback URLs are requested',()=>{
   useApi.mockReturnValue({data:{slug:'cache-fresh'},loading:false,error:''});
   const {rerender,unmount}=renderHook(({fresh})=>useMovie('cache-fresh',true,{fresh}),{initialProps:{fresh:false}});

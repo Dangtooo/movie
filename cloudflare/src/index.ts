@@ -78,7 +78,9 @@ app.get('/api/favorites',async c => {
   return c.json({ items:rows.map(movieJson) });
 });
 app.put('/api/favorites/:slug',async c => {
-  const db = c.get('db'); const movie = await detail(c.env,db,slug(c.req.param('slug')));
+  const db = c.get('db');const id=slug(c.req.param('slug'));const indexed=await lookup(db,id);
+  const movie=indexed?{slug:id,name:indexed.payload.name,poster_url:indexed.payload.poster_url??'',year:indexed.payload.year??null,
+    source_id:indexed.payload.source_id??indexed.provider+':'+indexed.source_slug}:await detail(c.env,db,id);
   await db.transaction(async () => {
     const stored = await storeMovie(db,movie);
     await db.query(`INSERT INTO favorites (profile_id,movie_id,created_at) VALUES ($1,$2,now())
@@ -103,10 +105,18 @@ app.get('/api/library/:slug',async c => {
 app.post('/api/progress/:slug',async c => {
   const db = c.get('db'); const id = slug(c.req.param('slug'));
   const body = await source(c.env,{ operation:'progress_input',params:await jsonBody(c.req.raw) });
-  const movie = await detail(c.env,db,id);
-  const server = movie.episodes.find((s: any) => s.id === body.server);
-  const episode = server?.server_data.find((e: any) => e.slug === body.episode_slug);
-  if (!episode || !(episode.link_m3u8 || episode.link_embed)) throw new ApiError(422,'Server hoặc tập không có nguồn phát hợp lệ.');
+  // Only an already validated row belonging to THIS account/movie/server/episode
+  // can skip provider validation. New episodes still require real source metadata.
+  const known=(await db.query(`SELECT m.*,w.episode_name FROM movies m JOIN watch_progress w ON w.movie_id=m.id
+    WHERE w.profile_id=$1 AND m.slug=$2 AND w.server=$3 AND w.episode_slug=$4 LIMIT 1`,
+    [c.get('account')!.profile_id,id,body.server,body.episode_slug]))[0];
+  let movie=known,episode:any=known?{name:known.episode_name}:undefined;
+  if(!known) {
+    movie=await detail(c.env,db,id);
+    const server=movie.episodes.find((s:any)=>s.id===body.server);
+    episode=server?.server_data.find((e:any)=>e.slug===body.episode_slug);
+    if(!episode||!(episode.link_m3u8||episode.link_embed))throw new ApiError(422,'Server hoặc tập không có nguồn phát hợp lệ.');
+  }
   const version = body.event_version ?? Number((await db.query(`SELECT floor(extract(epoch FROM clock_timestamp())*1000000)::bigint AS version`))[0].version);
   const measured = body.position != null; const duration = body.duration ?? 0;
   const position = measured ? (duration ? Math.min(body.position,duration) : body.position) : 0;
