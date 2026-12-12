@@ -1,16 +1,21 @@
 import { ApiError, type Env, type Row } from './types';
 import type { Database } from './db';
 import { compactCard } from './cards';
+import { detailPolicy } from './source-policy';
 
 export async function source(env: Env, body: Row): Promise<any> {
-  const response = await env.SOURCES.fetch('https://sources.internal/internal', {
+  let response:Response;
+  try { response = await env.SOURCES.fetch('https://sources.internal/internal', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
+  }); } catch { throw new ApiError(503,'Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.'); }
   if (!response.ok) {
     let detail = 'Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.';
     try { const data = await response.json() as Row; if (typeof data.detail === 'string') detail = data.detail; } catch {}
     const retry = response.headers.get('Retry-After');
-    throw new ApiError(response.status, detail, retry ? { 'Retry-After': retry } : {});
+    const error=new ApiError(response.status, detail, retry ? { 'Retry-After': retry } : {});
+    const upstream=Number(response.headers.get('X-Cinevo-Upstream-Status'));
+    if(upstream>=400&&upstream<=599)error.upstreamStatus=upstream;
+    throw error;
   }
   return response.json();
 }
@@ -24,14 +29,8 @@ export async function lookup(db: Database, slug: string) {
 export async function detail(env: Env, db: Database, slug: string, refresh=false) {
   const location = await lookup(db, slug);
   const active = location?.provider === 'nc' || !location ? await state(db) : undefined;
-  if (location) {
-    const policy=await state(db,'source:'+location.provider);
-    const until=policy?.stats.cooldown_until?Date.parse(policy.stats.cooldown_until):0;
-    if(until>Date.now())throw new ApiError(503,'Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.',
-      {'Retry-After':String(Math.max(1,Math.ceil((until-Date.now())/1000)))});
-  }
-  const result = await source(env, { operation: 'detail', refresh, slug: location?.source_slug ?? slug,
-    provider: location?.provider ?? '', categories: active?.stats.categories ?? [], countries: active?.stats.countries ?? [] });
+  const result = await detailPolicy(db,location?.provider,()=>source(env, { operation: 'detail', refresh, slug: location?.source_slug ?? slug,
+    provider: location?.provider ?? '', categories: active?.stats.categories ?? [], countries: active?.stats.countries ?? [] }));
   if (location?.provider==='nc' && location.payload?._index_partial) {
     try {
       const folded=await source(env,{operation:'fold',params:{keyword:result.name+' '+result.origin_name}});

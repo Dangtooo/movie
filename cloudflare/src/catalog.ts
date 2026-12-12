@@ -54,8 +54,13 @@ export async function catalogStatus(db: Database) {
     if(kind==='ingest')providers[provider]=row.stats;
     else cooldown[provider]={...row.stats,active:!!row.stats.cooldown_until&&Date.parse(row.stats.cooldown_until)>Date.now()};
   }
+  const detailCooldown:Row={};
+  for(const row of await db.query("SELECT key,stats FROM catalog_state WHERE key IN ('source:edge-detail:kk','source:edge-detail:nc')")) {
+    const provider=row.key.split(':').at(-1);
+    detailCooldown[provider]={...row.stats,active:!!row.stats.cooldown_until&&Date.parse(row.stats.cooldown_until)>Date.now()};
+  }
   const staged=Object.keys(providers).length>0 || !!(await state(db,'staged_seed'));
-  return { ...job,catalogMode:active?.stats.catalogMode??'legacy',providers,cooldown,
+  return { ...job,catalogMode:active?.stats.catalogMode??'legacy',providers,cooldown,detailCooldown,
     seed:(await state(db,'seed:progress'))?.stats??{},
     sources:active?.stats.sources??{},duplicates:active?.stats.duplicates??0,ambiguous:active?.stats.ambiguous??0,
     tmdb:{enabled:false},tmdbConfigured:false,
