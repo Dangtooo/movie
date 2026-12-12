@@ -58,6 +58,7 @@ def test_transient_error_and_retry_after_remain_intact():
     response = client.post("/internal", json={"operation": "listing"})
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "57"
+    assert response.headers['X-Cinevo-Upstream-Status']=='429'
 
 
 def test_primary_outage_does_not_fall_back():

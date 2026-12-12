@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from pydantic import BaseModel, Field, ValidationError
 from .auth_inputs import LoginInput, RegisterInput
 from .schemas import ProgressInput
-from .kkphim import KKPhimClient
+from .kkphim import KKPhimClient, UpstreamError
 from .nguonc import NguonCClient
 from .identity import fold
 
@@ -26,7 +26,15 @@ def create_source_app(transport=None):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     primary = KKPhimClient("https://phimapi.com", transport=transport)
     secondary = NguonCClient("https://phim.nguonc.com", transport=transport)
+    # Edge breaker is persisted by the Hono/DB layer; no hidden request retries.
+    primary.max_attempts=secondary.max_attempts=1
     app.state.primary, app.state.secondary = primary, secondary
+
+    @app.exception_handler(UpstreamError)
+    async def upstream_error(request, error):
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=error.status_code,content={'detail':error.detail},
+            headers={**(error.headers or {}),'X-Cinevo-Upstream-Status':str(error.upstream_status)})
 
     @app.post("/internal")
     async def dispatch(body: SourceRequest, request: Request):

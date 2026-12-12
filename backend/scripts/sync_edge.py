@@ -55,7 +55,7 @@ async def run(attempts=3):
             try:
                 result = await sync_once(service)
                 if result is None:
-                    print("Another refresh owns the database lock; no duplicate import started.")
+                    raise SystemExit("Refresh deferred: another process owns the catalog lock. No import was performed; this is NOT a completed refresh.")
                 else:
                     print(json.dumps({k: v for k, v in result.items() if k not in ("categories", "countries")}, ensure_ascii=False))
                 return

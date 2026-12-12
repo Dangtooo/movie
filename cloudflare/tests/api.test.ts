@@ -200,7 +200,7 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
     expect(movie.episodes[0].server_data[0].link_m3u8).toBeTruthy();
     expect(sourceCalls.at(-1)).toMatchObject({slug:'nc-original',provider:'nc'});
   });
-  it('reports staged progress and prevents bound source requests during persisted cooldown',async()=>{
+  it('does not turn an importer cooldown into a web detail outage',async()=>{
     const until=new Date(Date.now()+21600000).toISOString();
     await db.query("INSERT INTO catalog_state(key,generation,updated_at,stats) VALUES('ingest:nc','test',now(),$1),('source:nc','nc',now(),$2)",
       [{phase:'backfill',next_page:18},{cooldown_until:until,consecutive_errors:1,last_error_status:403}]);
@@ -210,10 +210,46 @@ describe.skipIf(!inputUrl)('Worker API on an isolated PostgreSQL database',() =>
     expect(status.cooldown.nc).toMatchObject({active:true,last_error_status:403});
     expect(status.providers.nc.next_page).toBe(18);expect(status.tmdb).toEqual({enabled:false});
     const before=sourceCalls.length;
+    const healthy=await request('/movies/film-1234567890abcdef12345678?refresh=1',{cookie:firstCookie});
+    expect(healthy.status).toBe(200);expect(sourceCalls.length).toBe(before+1);
+    await db.query("UPDATE catalog_state SET stats=$1 WHERE key='source:edge-detail:nc'",[{cooldown_until:until,last_error_status:403}]);
     const blocked=await request('/movies/film-1234567890abcdef12345678?refresh=1',{cookie:firstCookie});
     expect(blocked.status).toBe(503);expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
-    expect(sourceCalls.length).toBe(before);
-    await db.query("DELETE FROM catalog_state WHERE key IN ('ingest:nc','source:nc')");
+    expect(sourceCalls.length).toBe(before+1);
+    const after=await (await request('/catalog-status',{cookie:firstCookie})).json() as any;
+    expect(after.cooldown.nc.active).toBe(true);expect(after.detailCooldown.nc.active).toBe(true);
+    await db.query("DELETE FROM catalog_state WHERE key IN ('ingest:nc','source:nc','source:edge-detail:nc')");
+  });
+  it('persists genuine edge 403 cooldown with Retry-After without blocking the other source',async()=>{
+    const original=env.SOURCES;let calls=0;
+    env.SOURCES={fetch:async(url:any,init:any)=>{
+      if(JSON.parse(init.body).provider==='nc'){calls++;return new Response(JSON.stringify({detail:'Máy chủ nguồn đang chặn truy cập. Vui lòng thử lại sau hoặc chọn nguồn khác.'}),{
+        status:503,headers:{'Content-Type':'application/json','X-Cinevo-Upstream-Status':'403','Retry-After':'25000'}});}
+      return original.fetch(url,init);
+    }} as Fetcher;
+    try {
+      const first=await request('/movies/film-1234567890abcdef12345678?refresh=1',{cookie:firstCookie});
+      expect(first.status).toBe(503);expect(first.headers.has('X-Cinevo-Upstream-Status')).toBe(false);
+      const second=await request('/movies/film-1234567890abcdef12345678?refresh=1',{cookie:firstCookie});
+      expect(second.status).toBe(503);expect(Number(second.headers.get('Retry-After'))).toBeGreaterThan(24900);
+      expect(calls).toBe(1);
+      expect((await request('/movies/mua-dem',{cookie:firstCookie})).status).toBe(200);
+      const policy=(await db.query("SELECT stats FROM catalog_state WHERE key='source:edge-detail:nc'")).rows[0].stats;
+      expect(policy.last_error_status).toBe(403);
+      expect((await db.query("SELECT key FROM catalog_state WHERE key='source:nc'")).rows).toHaveLength(0);
+    } finally {env.SOURCES=original;await db.query("DELETE FROM catalog_state WHERE key='source:edge-detail:nc'");}
+  });
+  it('opens an edge breaker after five transient errors, not after one',async()=>{
+    const original=env.SOURCES;let calls=0;
+    env.SOURCES={fetch:async()=>{calls++;return new Response(JSON.stringify({detail:'Nguồn phim tạm thời không phản hồi. Vui lòng thử lại.'}),{
+      status:503,headers:{'Content-Type':'application/json','X-Cinevo-Upstream-Status':'502'}});}} as unknown as Fetcher;
+    try {
+      for(let i=0;i<5;i++)expect((await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie})).status).toBe(503);
+      expect(calls).toBe(5);
+      const blocked=await request('/movies/film-1234567890abcdef12345678',{cookie:firstCookie});
+      expect(blocked.status).toBe(503);expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(21500);
+      expect(calls).toBe(5);
+    } finally {env.SOURCES=original;await db.query("DELETE FROM catalog_state WHERE key='source:edge-detail:nc'");}
   });
   it('handles duplicate registration races without orphan profiles',async () => {
     const before=Number((await db.query('SELECT count(*) AS n FROM viewer_profiles')).rows[0].n);
