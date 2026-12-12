@@ -235,7 +235,7 @@ async def build(primary,secondary,store,status):
 
 
 async def sync_once(service):
-    """Default pipeline: stage -> offline dedup -> TMDB resolution -> publish."""
+    """Default pipeline: parallel provider staging -> offline dedup -> publish sources."""
     from .catalog_jobs import catalog_lock
     from .catalog_pipeline import cycle
     with catalog_lock(service.store.factory) as acquired:

@@ -1,4 +1,4 @@
-"""Default staged cycle. Provider backfill/delta -> offline dedup -> TMDB -> publish."""
+"""Provider backfill/delta in parallel, offline dedup, then provider read model."""
 from .catalog_command import main
 
 if __name__ == "__main__":

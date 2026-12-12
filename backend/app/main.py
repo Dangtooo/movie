@@ -122,8 +122,8 @@ def recommendations(db: DB):
 
 @protected.get("/api/discovery")
 async def discovery(request: Request):
-    from .discovery import discover
-    return await discover(source(request), settings.tmdb_key)
+    # TMDB enrichment/rankings are intentionally disabled, even if an old key exists.
+    return {"configured":False,"trending":[],"popular":[],"top_rated":[]}
 
 
 @protected.get("/api/movies", response_model=MovieList)

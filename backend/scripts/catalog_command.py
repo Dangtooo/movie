@@ -9,8 +9,7 @@ from app.config import settings
 from app.db import SessionLocal, engine
 from app.ingest import ingest_provider, seed_legacy
 from app.dedup import deduplicate, resolve_ambiguous
-from app.tmdb_catalog import resolve_tmdb
-from app.catalog_publish import publish, readiness
+from app.source_publish import publish, readiness
 from app.kkphim import KKPhimClient
 from app.nguonc import NguonCClient
 from app.source_policy import SourceCooldown
@@ -28,21 +27,19 @@ async def run(command,args):
                 return {'seeded':True,'note':'This does not mark an upstream backfill as complete.'}
             if command=='ingest':
                 result={}
-                for provider,client in [('kk',primary),('nc',secondary)]:
-                    if args.provider not in (provider,'all'):continue
+                async def collect(provider,client):
+                    if args.provider not in (provider,'all'):return
                     try:result[provider]=await ingest_provider(client,SessionLocal,provider,full=args.full)
                     except SourceCooldown:result[provider]={'cooldown':True}
                     except Exception as error:result[provider]={'deferred':True,'errorType':type(error).__name__}
+                await asyncio.gather(collect('kk',primary),collect('nc',secondary))
                 return result
             if command=='dedup':return deduplicate(SessionLocal,all=args.all)
             if command=='resolve_ambiguous':return await resolve_ambiguous(secondary,SessionLocal,limit=args.limit)
-            if command=='resolve_tmdb':return await resolve_tmdb(SessionLocal,limit=args.limit,retry=args.retry)
+            if command=='resolve_tmdb':return {'disabled':True,'note':'Provider metadata is authoritative; no TMDB requests performed.'}
             if command=='publish':
-                if args.activate_tmdb:
-                    print(json.dumps(readiness(SessionLocal),ensure_ascii=False))
-                    if input('Type ACTIVATE to use the TMDB-only catalog (aliases/history are retained): ')!='ACTIVATE':
-                        return {'cancelled':True}
-                return publish(SessionLocal,activate=args.activate_tmdb)
+                if args.activate_tmdb:raise ValueError('TMDB activation is retired')
+                return publish(SessionLocal)
             if command=='sync_catalog':
                 from app.catalog_pipeline import cycle
                 return await cycle(UnifiedCatalog(primary,secondary,CatalogStore(SessionLocal)))

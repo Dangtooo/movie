@@ -63,7 +63,7 @@ class CatalogStore(CheckpointMixin):
             active=db.scalar(select(CatalogState).where(CatalogState.key=="active").with_for_update())
             if not active:return
             row=db.get(CatalogEntry,(active.generation,"nc",source_slug))
-            if not row or not row.payload.get("_index_partial") or row.payload.get("_tmdb_canonical"):return
+            if not row or not row.payload.get("_index_partial"):return
             card=MovieCard(**detail.model_dump()).model_copy(update={"slug":row.public_slug})
             private={k:v for k,v in row.payload.items() if k.startswith("_")}
             classified=bool(card.type and card.category and card.country)
@@ -118,10 +118,8 @@ class UnifiedCatalog:
                 if exc.status_code != 404:
                     raise
                 result = await guarded('nc',slug)
-        # Canonical metadata is read from PostgreSQL, never fetched from TMDB here.
-        from .catalog_publish import canonical_detail
-        metadata = await asyncio.to_thread(canonical_detail,self.store.factory,slug)
-        return result.model_copy(update={**(metadata or {}),"slug": slug})
+        # Description/artwork/cast are provider metadata; TMDB cache is not consulted.
+        return result.model_copy(update={'slug':slug})
 
     async def artwork(self, slug):
         location = await asyncio.to_thread(self.store.lookup, slug)

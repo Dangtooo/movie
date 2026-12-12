@@ -21,7 +21,6 @@ jobs:
       DATABASE_URL: ${{ secrets.CINEVO_DATABASE_URL }}
       CATALOG_AUTOSYNC: 'false'
       CATALOG_INGEST_IN_WEB: 'false'
-      TMDB_KEY: ${{ secrets.TMDB_KEY }}
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
@@ -38,5 +37,5 @@ jobs:
           fi
       - run: python -m pip install -r requirements.txt
       - run: python -m alembic upgrade head
-      - name: Resume staging, ingest deltas and resolve TMDB catalog
+      - name: Ingest both providers in parallel, deduplicate offline and publish
         run: python -m scripts.sync_edge --attempts 3
