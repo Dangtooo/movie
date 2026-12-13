@@ -11,11 +11,14 @@ import Trailer from './Trailer';
 import { createCleanPlaylistLoader, prepareNativePlaylist, sourceToClean, cleanToSource } from './cleanHls';
 import { isAppleTouch, isHlsSource, hlsBufferConfig, nativeFullscreen, toggleFullscreen, playerDiagnostic, playerDiagnostics, clearPlayerDiagnostics } from './videoPlatform';
 
+import WatchParty from './WatchParty';
 import { personalCard } from './liveCatalog';
 export default function Player({ movie, server, episode, progress, onEnded, onBack, onEpisodes, onNext, onRefreshSource, autoPlay = false }) {
   const root=useRef(null),videoRef=useRef(null),saveRef=useRef(()=>{}),idle=useRef(null),pulseTimer=useRef(null),callbacks=useRef({onEnded,onBack,onNext});
   const recovery=useRef(null),restartRef=useRef(()=>{}),fullscreenRef=useRef(false),recoveryCount=useRef({key:'',count:0});
   callbacks.current={onEnded,onBack,onNext};
+  const partyTimeline=useRef([]);
+  const [following,setFollowing]=useState(false);
   const source=safeSource(VIDEO_SOURCE_RESOLVER(movie,episode));
   const initial=source?'video':episode.link_embed?'embed':youtubeId(movie.trailer_url)?'youtube':'none';
   const [mode,setMode]=useState(initial),[attempt,setAttempt]=useState(0),[error,setError]=useState(''),[loading,setLoading]=useState(true),[saveError,setSaveError]=useState('');
@@ -28,14 +31,15 @@ export default function Player({ movie, server, episode, progress, onEnded, onBa
   const [filterWarning,setFilterWarning]=useState('');
   function showControls(){setControls(true);clearTimeout(idle.current);idle.current=setTimeout(()=>{const v=videoRef.current;if(v&&!v.paused&&!root.current?.querySelector(':focus-visible')&&!root.current?.querySelector('input:focus,select:focus'))setControls(false);},3000);}
   function flash(kind){clearTimeout(pulseTimer.current);setPulse({kind,id:performance.now()});pulseTimer.current=setTimeout(()=>setPulse(null),500);}
-  function toggle(){const v=videoRef.current;if(!v)return;if(v.paused){v.play().catch(()=>setError('Không phát được video. Hãy thử lại.'));flash('play');}else{v.pause();flash('pause');}showControls();}
-  function seek(delta){const v=videoRef.current;if(!v||!Number.isFinite(v.duration))return;v.currentTime=Math.max(0,Math.min(v.duration,v.currentTime+delta));flash((delta>0?'+':'−')+Math.abs(delta));showControls();}
+  function toggle(){if(following)return;const v=videoRef.current;if(!v)return;if(v.paused){v.play().catch(()=>setError('Không phát được video. Hãy thử lại.'));flash('play');}else{v.pause();flash('pause');}showControls();}
+  function seek(delta){if(following)return;const v=videoRef.current;if(!v||!Number.isFinite(v.duration))return;v.currentTime=Math.max(0,Math.min(v.duration,v.currentTime+delta));flash((delta>0?'+':'−')+Math.abs(delta));showControls();}
   function mute(){const v=videoRef.current;if(v)v.muted=!v.muted;showControls();}
   function full(){const v=videoRef.current;if(fullscreenRef.current&&!document.fullscreenElement&&v?.webkitExitFullscreen){try{v.webkitExitFullscreen();}catch{}showControls();return;}toggleFullscreen(root.current,v).catch(()=>setError('Trình duyệt không cho phép toàn màn hình. Hãy bấm lại sau khi video phát.'));showControls();}
   useEffect(()=>{
     let alive=true,ready=false,hls,nativeAttempt=false,lastLocal=0,lastRemote=0;
     const v=videoRef.current,owner=getStorageScope(),sessionVersion=getSessionVersion();
     let timeline=[],nativeTimer,nativeRelease=()=>{},engine='',watchdog,lastAdvance=Date.now(),lastTime=0;
+    partyTimeline.current=timeline;
     const identity=movie.slug+'/'+server.id+'/'+episode.slug,apple=isAppleTouch();
     if(recoveryCount.current.key!==identity){recoveryCount.current={key:identity,count:0};clearPlayerDiagnostics();}
     const saved=recovery.current?.key===identity?recovery.current:null;
@@ -52,7 +56,7 @@ export default function Player({ movie, server, episode, progress, onEnded, onBa
     restartRef.current=()=>restart(false);
     const nativeController=new AbortController();setFilterWarning('');
     const updateTimeline=result=>{
-      if(!alive)return;timeline=result.ranges;
+      if(!alive)return;timeline=result.ranges;partyTimeline.current=timeline;
       setFilterWarning(result.reason?'Nguồn này chưa hỗ trợ tạo bản lọc an toàn. Đang giữ nguyên nội dung.':'');
     };
     const body={server:server.id,episode_slug:episode.slug,episode_name:episode.name};
@@ -125,19 +129,19 @@ export default function Player({ movie, server, episode, progress, onEnded, onBa
     v?.addEventListener('webkitbeginfullscreen',began);v?.addEventListener('webkitendfullscreen',ended);v?.addEventListener('webkitpresentationmodechanged',changed);
     window.__cinevoPlayerDiagnostics=playerDiagnostics;
     return()=>{document.removeEventListener('keydown',key);document.removeEventListener('fullscreenchange',changed);v?.removeEventListener('webkitbeginfullscreen',began);v?.removeEventListener('webkitendfullscreen',ended);v?.removeEventListener('webkitpresentationmodechanged',changed);delete window.__cinevoPlayerDiagnostics;clearTimeout(idle.current);clearTimeout(pulseTimer.current);};
-  },[mode]);
+  },[mode,following]);
   const percentage=state.duration?state.time/state.duration:0,buffered=state.duration?state.buffered/state.duration:0;
   return <div ref={root} className={'video-player '+(!controls&&mode==='video'?'controls-hidden':'')} onPointerMove={showControls} onPointerDown={showControls} onFocusCapture={showControls} onDoubleClick={e=>{if(!e.target.closest('.player-ui'))full();}}>
     {mode==='video'?<video ref={videoRef} playsInline preload="metadata" poster={movie.thumb_url||movie.poster_url} aria-label={'Trình phát '+episode.name} onClick={toggle}/>:mode==='embed'?<iframe src={episode.link_embed} title={movie.name+' · '+episode.name} sandbox="allow-scripts allow-same-origin allow-presentation" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowFullScreen/>:mode==='youtube'?<Trailer url={movie.trailer_url} controls muted={false} onUnavailable={()=>setError('Trailer không khả dụng. Hãy chọn tập khác.')}/>:<div className="player-empty"><p>Nguồn hiện chưa có tập phát được.</p>{onRefreshSource&&<button className="button secondary" onClick={onRefreshSource}>Làm mới nguồn</button>}</div>}
     {loading&&mode==='video'&&!error&&<div className="buffering" role="status" aria-label="Đang tải video"><LoaderCircle size={46}/></div>}
     <AnimatePresence>{pulse&&<motion.div key={pulse.id} className="center-pulse" initial={{opacity:0,scale:reduced?1:.7}} animate={{opacity:1,scale:1}} exit={{opacity:0,scale:reduced?1:1.35}} transition={{duration:.25}}>{pulse.kind==='play'?<Play size={38} fill="currentColor"/>:pulse.kind==='pause'?<Pause size={38} fill="currentColor"/>:<span>{pulse.kind}s</span>}</motion.div>}</AnimatePresence>
     <div className={'player-ui '+(controls||!state.playing||mode!=='video'?'visible':'')}>
-      <div className="player-top"><button className="player-icon" aria-label="Quay lại" onClick={()=>callbacks.current.onBack?.()}><ArrowLeft size={30}/></button><div><h1>{movie.name}</h1><span>{episode.name}</span></div>{onEpisodes&&<button className="player-icon episodes-toggle" aria-label="Chọn tập" onClick={onEpisodes}><List size={25}/></button>}</div>
+      <div className="player-top"><button className="player-icon" aria-label="Quay lại" onClick={()=>callbacks.current.onBack?.()}><ArrowLeft size={30}/></button><div><h1>{movie.name}</h1><span>{episode.name}</span></div><WatchParty videoRef={videoRef} timeline={partyTimeline} movie={movie} server={server} episode={episode} available={mode==='video'&&!server.custom} onFollowing={setFollowing}/>{onEpisodes&&<button className="player-icon episodes-toggle" aria-label="Chọn tập" onClick={onEpisodes}><List size={25}/></button>}</div>
       {mode==='video'&&<div className="player-bottom"><div className="seek-area" onPointerMove={e=>{const rect=e.currentTarget.getBoundingClientRect();setHoverTime(Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)));}} onPointerLeave={()=>setHoverTime(null)}>
-        <div className="seek-track"><i className="seek-buffered" style={{transform:'scaleX('+Math.min(1,buffered)+')'}}/><i className="seek-played" style={{transform:'scaleX('+Math.min(1,percentage)+')'}}/></div><input type="range" aria-label="Tiến độ" min="0" max={state.duration||1} step="0.1" value={Math.min(state.time,state.duration||1)} onChange={e=>{if(videoRef.current)videoRef.current.currentTime=Number(e.target.value);}}/>{hoverTime!=null&&<span className="seek-tooltip" style={{left:(hoverTime*100)+'%'}}>{formatTime(hoverTime*state.duration)}</span>}
-      </div><div className="player-control-row"><button className="player-icon" aria-label={state.playing?'Tạm dừng':'Phát'} onClick={toggle}>{state.playing?<Pause fill="currentColor" size={27}/>:<Play fill="currentColor" size={27}/>}</button><button className="player-icon" aria-label="Lùi 10 giây" onClick={()=>seek(-10)}><RotateCcw size={25}/><small>10</small></button><button className="player-icon" aria-label="Tiến 10 giây" onClick={()=>seek(10)}><RotateCw size={25}/><small>10</small></button>
+        <div className="seek-track"><i className="seek-buffered" style={{transform:'scaleX('+Math.min(1,buffered)+')'}}/><i className="seek-played" style={{transform:'scaleX('+Math.min(1,percentage)+')'}}/></div><input type="range" disabled={following} aria-label="Tiến độ" min="0" max={state.duration||1} step="0.1" value={Math.min(state.time,state.duration||1)} onChange={e=>{if(videoRef.current)videoRef.current.currentTime=Number(e.target.value);}}/>{hoverTime!=null&&<span className="seek-tooltip" style={{left:(hoverTime*100)+'%'}}>{formatTime(hoverTime*state.duration)}</span>}
+      </div><div className="player-control-row"><button className="player-icon" disabled={following} aria-label={state.playing?'Tạm dừng':'Phát'} onClick={toggle}>{state.playing?<Pause fill="currentColor" size={27}/>:<Play fill="currentColor" size={27}/>}</button><button className="player-icon" disabled={following} aria-label="Lùi 10 giây" onClick={()=>seek(-10)}><RotateCcw size={25}/><small>10</small></button><button className="player-icon" disabled={following} aria-label="Tiến 10 giây" onClick={()=>seek(10)}><RotateCw size={25}/><small>10</small></button>
         <div className="volume-control"><button className="player-icon" aria-label={state.muted?'Bật âm':'Tắt âm'} onClick={mute}>{state.muted||state.volume===0?<VolumeX size={25}/>:<Volume2 size={25}/>}</button><input className="volume-slider" type="range" aria-label="Âm lượng" min="0" max="1" step=".05" value={state.muted?0:state.volume} onChange={e=>{const v=videoRef.current;v.volume=Number(e.target.value);v.muted=false;}}/></div>
-        <span className="player-time">{formatTime(state.time)} <span>/ {formatTime(state.duration)}</span></span><span className="time-remaining">−{formatTime(Math.max(0,state.duration-state.time))}</span><label className="speed-control"><span className="sr-only">Tốc độ</span><select aria-label="Tốc độ" value={state.speed} onChange={e=>{videoRef.current.playbackRate=Number(e.target.value);}}>{[.5,.75,1,1.25,1.5,1.75,2].map(s=><option key={s} value={s}>{s}×</option>)}</select></label>
+        <span className="player-time">{formatTime(state.time)} <span>/ {formatTime(state.duration)}</span></span><span className="time-remaining">−{formatTime(Math.max(0,state.duration-state.time))}</span><label className="speed-control"><span className="sr-only">Tốc độ</span><select disabled={following} aria-label="Tốc độ" value={state.speed} onChange={e=>{videoRef.current.playbackRate=Number(e.target.value);}}>{[.5,.75,1,1.25,1.5,1.75,2].map(s=><option key={s} value={s}>{s}×</option>)}</select></label>
         {tracks.length>0&&<select aria-label="Phụ đề" value={subtitle} onChange={e=>{const index=Number(e.target.value);setSubtitle(index);Array.from(videoRef.current.textTracks).forEach((t,i)=>{t.mode=i===index?'showing':'disabled';});}}><option value="-1">Tắt phụ đề</option>{tracks.map(t=><option key={t.index} value={t.index}>{t.label}</option>)}</select>}
         {onNext&&<button className="player-icon" aria-label="Tập tiếp" onClick={()=>callbacks.current.onNext?.()}><ChevronRight size={28}/></button>}<button className="player-icon" aria-label={fullscreen?'Thoát toàn màn hình':'Toàn màn hình'} onClick={full}>{fullscreen?<Shrink size={25}/>:<Expand size={25}/>}</button>
       </div></div>}

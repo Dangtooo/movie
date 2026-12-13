@@ -1,5 +1,6 @@
 export interface Env {
   DB: Hyperdrive;
+  ROOMS?: DurableObjectNamespace;
   SOURCES: Fetcher;
   ASSETS: Fetcher;
   SESSION_DAYS?: string;
