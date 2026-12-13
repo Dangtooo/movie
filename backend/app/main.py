@@ -270,6 +270,8 @@ def continue_watching(profile: Viewer, db: DB):
 
 if settings.personal_only:
     from .personal import router as personal_router
+    from .rooms import router as rooms_router
     app.include_router(personal_router)
+    app.include_router(rooms_router)
 else:
     app.include_router(protected)

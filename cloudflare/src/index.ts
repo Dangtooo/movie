@@ -7,6 +7,8 @@ import { tokenHash } from './passwords';
 import { detail, lookup, movieJson, progressJson, source, storeMovie } from './source';
 import { catalogs, catalogStatus, listing } from './catalog';
 import { card } from './cards';
+import { upgradeRoom } from './rooms';
+export { WatchRoom } from './rooms';
 import { personal } from './personal';
 import { jsonBody, slug } from './validation';
 
@@ -34,6 +36,10 @@ app.use('/api/*',async (c,next) => {
   if (c.req.path.startsWith('/api/auth/') && Number(c.req.header('Content-Length') ?? 0) > 8192)
     throw new ApiError(413,'Nội dung gửi lên quá lớn.');
   await next();
+});
+app.get('/api/rooms',async c=>{
+  const account=await requireAccount(c);
+  return upgradeRoom(c.req.raw,c.env,account.id);
 });
 app.get('/api/health',async c => {
   await c.get('db').query('SELECT 1'); return c.json({ status:'ok' });

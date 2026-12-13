@@ -12,6 +12,8 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api", "/api/*"]
   },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "WatchRoom" }] },
+  "migrations": [{ "tag": "rooms-v1", "new_sqlite_classes": ["WatchRoom"] }],
   "hyperdrive": [{
     "binding": "DB",
     "id": "6a6ab2e2228d4d5c9dc1cf968266f583"
