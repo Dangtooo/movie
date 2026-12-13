@@ -1,3 +1,4 @@
+import {shortlist} from './spotlight';
 // Public provider data only. No user cookies, keys, full catalog or SQL mirror.
 const roots={kk:'https://phimapi.com',nc:'https://phim.nguonc.com/api'};
 const cache=new Map(),pending=new Map(),paused=new Map(),routes=new Map();
@@ -62,7 +63,7 @@ export async function normalizeCard(m,provider,base){
     episode_current:text(m.episode_current||m.current_episode),episode_total:text(m.episode_total||m.total_episodes),
     status:text(m.status),quality:text(m.quality),time:text(m.time),lang:text(m.lang||m.language),age_rating:text(m.age_rating),
     tmdb_id:text(tmdb.id),tmdb_type:text(tmdb.type),tmdb_season:tmdb.season==null||tmdb.season===''?null:Number(tmdb.season),imdb_id:text(imdb.id),
-    rating:rating>0&&rating<=10?rating:null,rating_source:tmdb.vote_average?'TMDB':'IMDb'};
+    votes:Number(tmdb.vote_count)||0,rating:rating>0&&rating<=10?rating:null,rating_source:tmdb.vote_average?'TMDB':'IMDb'};
   rememberRoute(movie);return movie;
 }
 function same(a,b){
@@ -154,20 +155,24 @@ export async function livePage(p){
   return {items,partial:results.some(r=>r.status==='rejected'),singleSource:!useNC,pagination:{currentPage:page,totalPages:Math.max(a?.pages||0,b?.pages||0),totalItems:null,totalItemsPerPage:null}};
 }
 async function home(){
-  const latest=await livePage(new URLSearchParams());
+  const [feed,cinema]=await Promise.allSettled([
+    livePage(new URLSearchParams()),pageFrom('kk','/v1/api/danh-sach/phim-chieu-rap',{page:1,limit:24})
+  ]);
+  if(!feed.value&&!cinema.value)throw feed.reason;
+  const latest=feed.value||{...cinema.value,partial:true};
   // Reuse this page for the rails, rather than blocking the hero on four
   // additional requests (or issuing more requests when one source is down).
   const groups=['single','series','hoathinh','tvshows'].map(type=>latest.items.filter(m=>m.type===type));
-  const unique=[...new Map([...latest.items,...groups.flat()].map(m=>[m.slug,m])).values()];
-  const hero=unique.filter(m=>m.thumb_url&&!/trailer|sắp chiếu/i.test(m.episode_current)).slice(0,6);
-  return {ready:true,live:true,partial:latest.partial,hero,featured:unique.filter(m=>m.rating>0).slice(0,12),recent:latest.items,
+  const featured=shortlist(mergePage(cinema.value?.items||[],latest.items));
+  return {ready:true,live:true,partial:latest.partial,hero:featured.slice(0,6),featured,recent:latest.items,
     new_movies:groups[0],new_series:groups[1],animation:groups[2],television:groups[3]};
 }
 export async function liveQuery(path){
   if(path==='/catalogs'){
     const result=await Promise.allSettled(['the-loai','quoc-gia'].map(k=>remote('kk','/'+k)));
     if(result.every(r=>r.status==='rejected'))throw result[0].reason;
-    return {categories:tags(result[0].value),countries:tags(result[1].value)};
+    const [categories,countries]=result.map(({value})=>tags(value?.data?.items??value?.data??value?.items??value));
+    return {categories,countries};
   }
   if(path==='/recommendations')return home();
   if(path.startsWith('/rail?')){

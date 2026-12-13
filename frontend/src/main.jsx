@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
 import AppShell from './AppShell';
 import './styles.css';
+import './spotlight.css';
 // Preserve shared deep links from the previous BrowserRouter version.
 if(location.pathname!=='/'&&!location.pathname.endsWith('/index.html')&&!location.hash.startsWith('#/'))history.replaceState(null,'','/#'+location.pathname+location.search);
 window.addEventListener('vite:preloadError', event => {

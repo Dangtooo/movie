@@ -21,7 +21,7 @@ afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
 it('uses a genuine high-resolution landscape with responsive candidates',()=>{
   const backdrops=[{url:'https://image.tmdb.org/t/p/original/hd.jpg',srcset:'https://image.tmdb.org/t/p/w1280/hd.jpg 1280w, https://image.tmdb.org/t/p/original/hd.jpg 3840w'}];
   const view=render(<HeroBackdrop movie={{...movies[0],slug:'hd',backdrops}}/>),image=view.container.querySelector('img');
-  expect(image.getAttribute('src')).toContain('/original/hd.jpg');expect(image.getAttribute('srcset')).toContain('3840w');expect(image.getAttribute('sizes')).toContain('144vh');
+  expect(image.getAttribute('src')).toContain('/original/hd.jpg');expect(image.getAttribute('srcset')).toContain('3840w');expect(image.getAttribute('sizes')).toContain('76vw');
   expect(artworkApi).not.toHaveBeenCalled();
   fireEvent.error(image);expect(image.getAttribute('src')).toBe(movies[0].thumb_url);expect(image.getAttribute('srcset')).toBeNull();
 });
