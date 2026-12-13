@@ -20,6 +20,6 @@ it('expands search, debounces once and clearing returns to home',async()=>{
   const input=screen.getByRole('textbox',{name:'Tìm kiếm phim'});
   fireEvent.change(input,{target:{value:'m'}});fireEvent.change(input,{target:{value:'mai'}});
   await act(async()=>vi.advanceTimersByTime(349));expect(screen.getByTestId('location').textContent).toBe('/');
-  await act(async()=>vi.advanceTimersByTime(2));expect(screen.getByTestId('location').textContent).toBe('/?q=mai');
+  await act(async()=>vi.advanceTimersByTime(2));expect(screen.getByTestId('location').textContent).toBe('/browse?keyword=mai');
   fireEvent.click(screen.getByRole('button',{name:'Xóa tìm kiếm'}));expect(screen.getByTestId('location').textContent).toBe('/trang-chu');
 });

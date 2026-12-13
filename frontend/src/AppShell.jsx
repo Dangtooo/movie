@@ -1,6 +1,6 @@
 import { Component, useEffect } from 'react';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
-import { Routes,Route,Link,useLocation } from 'react-router-dom';
+import { Routes,Route,Link,Navigate,useLocation } from 'react-router-dom';
 import { FavoritesProvider } from './FavoritesContext';
 import { ModalProvider, useDetailModal } from './ModalContext';
 import DetailModal from './DetailModal';
@@ -37,7 +37,7 @@ function Shell(){
   const watch=location.pathname.startsWith('/watch/')||location.pathname.startsWith('/xem/');
   const routeKey=location.pathname+(location.pathname==='/'&&new URLSearchParams(location.search).has('q')?':search':'');
   return <div className={watch?'app-shell player-route':'app-shell'} inert={!!modal.selected}><a href="#main" className="skip-link" onClick={e=>{e.preventDefault();document.getElementById('main')?.focus();}}>Đến nội dung chính</a>{!watch&&<Header/>}<main id="main" tabIndex={-1}><AnimatePresence mode="wait" initial={false}><motion.div key={routeKey} className="page-transition" initial={{opacity:0}} animate={{opacity:1,transition:{duration:reduced?.1:.3}}} exit={{opacity:0,transition:{duration:reduced?.1:.2}}}><Routes location={location}>
-    <Route path="/" element={<Home catalogs={catalogs}/>}/><Route path="/trang-chu" element={<Home catalogs={catalogs}/>}/><Route path="/home" element={<Home catalogs={catalogs}/>}/><Route path="/new" element={<Home catalogs={catalogs} onlyNew/>}/>
+    <Route path="/" element={<Navigate replace to={'/browse?'+new URLSearchParams({keyword:new URLSearchParams(location.search).get('q')||'',page:new URLSearchParams(location.search).get('page')||1})}/>}/><Route path="/trang-chu" element={<Home catalogs={catalogs}/>}/><Route path="/home" element={<Home catalogs={catalogs}/>}/><Route path="/new" element={<Home catalogs={catalogs} onlyNew/>}/>
     <Route path="/browse" element={<Explore catalogs={catalogs}/>}/><Route path="/kham-pha" element={<Explore catalogs={catalogs}/>}/>
     <Route path="/danh-sach/:type" element={<Explore key={location.pathname} catalogs={catalogs}/>}/><Route path="/the-loai/:slug" element={<Explore key={location.pathname} catalogs={catalogs} categoryRoute/>}/><Route path="/quoc-gia/:slug" element={<Explore key={location.pathname} catalogs={catalogs} countryRoute/>}/>
     <Route path="/list" element={<Favorites/>}/><Route path="/yeu-thich" element={<Favorites/>}/><Route path="/phim/:slug" element={<Detail/>}/>

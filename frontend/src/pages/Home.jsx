@@ -6,6 +6,7 @@ import { Carousel, GenreRow } from '../Carousel';
 import { useApi } from '../api';
 import { MovieGrid, State } from '../components';
 import { continueItems, readStore, useStore, writeStore } from '../storage';
+import { related, watchedSeed } from '../spotlight';
 import { useLive } from '../useLive';
 const empty = {};
 const fresh=(items,year)=>items.filter(m=>m.year>=year-1&&m.year<=year&&!/trailer|chưa chiếu|sắp chiếu/i.test(m.episode_current||'')&&!(m.type==='series'&&Number(m.time?.match(/\d+/)?.[0])>0&&Number(m.time?.match(/\d+/)?.[0])<10));
@@ -22,6 +23,8 @@ export default function Home({ catalogs, onlyNew = false }) {
   const discovery=useLive(!query ? '/discovery' : null), history=useApi(!query ? '/continue' : null);
   const results=useLive(query ? '/movies?keyword='+encodeURIComponent(query)+'&page='+(params.get('page')||1) : null);
   const records=useStore('progress',empty);
+  const seed=!onlyNew&&!query&&watchedSeed(records);
+  const similar=useLive(seed?'/movies?category='+encodeURIComponent(seed.category[0].slug):null);
   useEffect(()=>{if(!history.data)return;const previous=readStore('progress',{}), merged={...previous};let changed=false;
     history.data.items.forEach(m=>{const key=m.slug+'/'+m.progress.server+'/'+m.progress.episode_slug;if(!previous[key]||previous[key].progress.event_version<m.progress.event_version){merged[key]={...previous[key],...m};changed=true;}});if(changed)writeStore('progress',merged);
   },[history.data]);
@@ -40,8 +43,9 @@ export default function Home({ catalogs, onlyNew = false }) {
   const progress=continueItems(records);
   return <><Hero movies={hero}/><div className="home-rows">
     {!onlyNew&&progress.length>0&&<Carousel title="Tiếp tục xem" items={progress}/>}
+    {seed&&<Carousel title={'Vì bạn đã xem “'+seed.name+'”'} items={related(seed,[...(similar.data?.items||[]),...unique,...(home?.featured||[])],records)}/>}
     {rows.recent.length>0&&<Carousel title="Mới ra mắt" items={rows.recent} href={"/browse?year="+year} explanation="Phim phát hành trong năm nay và năm trước, không xếp theo lần sửa metadata"/>}
-    {home?.featured?.length>0&&<Carousel title="Phim nổi bật" items={home.featured} explanation="Tuyển chọn các phim và loạt phim nổi tiếng có trong kho; không phải xếp hạng lượt xem"/>}
+    {home?.featured?.length>0&&<Carousel title="Phim nổi bật" items={home.featured} explanation="Ưu tiên phim gần đây có nhiều lượt đánh giá và điểm tốt, không phải bảng xếp hạng lượt xem"/>}
     {discovery.error&&<div className="row-loading"><State error="Không tải được bảng xếp hạng." retry={discovery.retry}/></div>}
     {top.length>0&&<Carousel title="Top 10 hôm nay" ranked items={top} explanation="Thứ hạng TMDB hôm nay, chỉ hiện phim có trong kho"/>}
     {discovery.data?.trending?.length>0&&<Carousel title="Đang thịnh hành" items={discovery.data.trending}/>}

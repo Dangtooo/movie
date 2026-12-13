@@ -21,7 +21,7 @@ afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
 it('uses a genuine high-resolution landscape with responsive candidates',()=>{
   const backdrops=[{url:'https://image.tmdb.org/t/p/original/hd.jpg',srcset:'https://image.tmdb.org/t/p/w1280/hd.jpg 1280w, https://image.tmdb.org/t/p/original/hd.jpg 3840w'}];
   const view=render(<HeroBackdrop movie={{...movies[0],slug:'hd',backdrops}}/>),image=view.container.querySelector('img');
-  expect(image.getAttribute('src')).toContain('/original/hd.jpg');expect(image.getAttribute('srcset')).toContain('3840w');expect(image.getAttribute('sizes')).toContain('144vh');
+  expect(image.getAttribute('src')).toContain('/original/hd.jpg');expect(image.getAttribute('srcset')).toContain('3840w');expect(image.getAttribute('sizes')).toContain('76vw');
   expect(artworkApi).not.toHaveBeenCalled();
   fireEvent.error(image);expect(image.getAttribute('src')).toBe(movies[0].thumb_url);expect(image.getAttribute('srcset')).toBeNull();
 });
@@ -35,6 +35,24 @@ it('keeps HD artwork visible instead of autoplaying a lower-quality trailer',()=
   fireEvent.click(screen.getByRole('button',{name:'Dừng trailer'}));expect(view.container.querySelector('.hero-trailer')).toBeNull();
 });
 const mount=()=>render(<MemoryRouter><Hero movies={movies}/></MemoryRouter>);
+it('keeps the previous slide while decoding and ignores a late HD response after fallback',async()=>{
+  const pending={};
+  vi.stubGlobal('Image',class {decode(){return new Promise(resolve=>{pending[this.src]=resolve;});}});
+  const slides=movies.map(m=>({...m,provider:'kk',backdrops:[{url:'https://hd.test/'+m.slug}]}));
+  const view=render(<MemoryRouter><Hero movies={slides}/></MemoryRouter>);
+  const sources=()=>[...view.container.querySelectorAll('.hero-backdrop img')].map(i=>i.src);
+  await act(async()=>vi.advanceTimersByTimeAsync(100));
+  expect(sources()).toEqual([]);
+  await act(async()=>pending['https://hd.test/a']());
+  fireEvent.click(screen.getByLabelText('Phim tiếp'));
+  await act(async()=>vi.advanceTimersByTimeAsync(1850));
+  expect(sources()).toEqual(['https://hd.test/a']);
+  expect(screen.getByRole('heading').textContent).toBe('Phim A');
+  await act(async()=>pending[movies[1].thumb_url]());
+  expect(sources()).toContain(movies[1].thumb_url);
+  await act(async()=>pending['https://hd.test/b']());
+  expect(sources()).not.toContain('https://hd.test/b');
+});
 it('rotates at eight seconds and manual indicators restart the timeline',()=>{
   mount();act(()=>vi.advanceTimersByTime(7900));expect(screen.getByLabelText('Phim 1: Phim A').getAttribute('aria-pressed')).toBe('true');
   act(()=>vi.advanceTimersByTime(200));expect(screen.getByLabelText('Phim 2: Phim B').getAttribute('aria-pressed')).toBe('true');
