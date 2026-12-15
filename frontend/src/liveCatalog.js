@@ -62,7 +62,9 @@ export async function normalizeCard(m,provider,base){
     content:plain(m.content||m.description),actor:names(m.actor||m.casts),director:names(m.director),trailer_url:text(m.trailer_url),
     episode_current:text(m.episode_current||m.current_episode),episode_total:text(m.episode_total||m.total_episodes),
     status:text(m.status),quality:text(m.quality),time:text(m.time),lang:text(m.lang||m.language),age_rating:text(m.age_rating),
-    tmdb_id:text(tmdb.id),tmdb_type:text(tmdb.type),tmdb_season:tmdb.season==null||tmdb.season===''?null:Number(tmdb.season),imdb_id:text(imdb.id),
+    tmdb_id:text(tmdb.id)||text(m.tmdb_id)||text(m.tmdb),tmdb_type:text(tmdb.type||m.tmdb_type),
+    tmdb_season:(tmdb.season??m.tmdb_season)==null||(tmdb.season??m.tmdb_season)===''?null:Number(tmdb.season??m.tmdb_season),
+    imdb_id:(text(imdb.id)||text(m.imdb_id)||text(m.imdb)).toLowerCase(),
     votes:Number(tmdb.vote_count)||0,rating:rating>0&&rating<=10?rating:null,rating_source:tmdb.vote_average?'TMDB':'IMDb'};
   rememberRoute(movie);return movie;
 }

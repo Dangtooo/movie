@@ -1,3 +1,4 @@
+import {withBinge} from './binge';
 import { remote, normalizeCard, ncId } from './liveCatalog';
 function mediaURL(value) {
   if(typeof value!=='string')return '';
@@ -47,5 +48,5 @@ export async function directPlayback(info,force=false) {
   if(payload.movie?.slug!==sourceSlug)throw new Error('Nguồn không trả về đúng phim.');
   const movie=await normalizeCard(payload.movie,provider,provider==='nc'?'https://img.nguonc.com':payload.pathImage);
   if(!movie)throw new Error('Dữ liệu phim không hợp lệ.');
-  return {...movie,episodes:await normalizeServers(payload,provider)};
+  return {...movie,episodes:withBinge(movie,await normalizeServers(payload,provider))};
 }
