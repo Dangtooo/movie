@@ -1,6 +1,6 @@
 import {routeQuery} from './liveCatalog';
 export function playPath(slug){const query=new URLSearchParams(routeQuery(slug)).toString();return '/watch/'+encodeURIComponent(slug)+(query?'?'+query:'');}
-export const playable = ep => Boolean(ep?.link_m3u8 || ep?.link_embed);
+export const playable = ep => Boolean(ep?.binge || ep?.link_m3u8 || ep?.link_embed);
 export function watchUrl(slug, server, episode) {
   return '/watch/' + encodeURIComponent(slug) + '?' + new URLSearchParams({ ...routeQuery(slug), server, episode });
 }

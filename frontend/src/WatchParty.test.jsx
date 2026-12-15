@@ -27,7 +27,7 @@ it('only shares the room digest with the exact movie and episode, never a media 
   expect(socket.url.endsWith('/api/rooms')).toBe(true);
   act(()=>socket.onmessage({data:JSON.stringify({type:'welcome',id})}));
   const link=screen.getByLabelText('Liên kết mời').value;
-  expect(link).toContain('#/watch/film?server=s&episode=tap-2&room='+id);
+  expect(link).toContain('#/watch/film?server=s&episode=tap-2&source=original&room='+id);
   expect(link).not.toContain(socket.protocol.split('.')[2]);expect(link).not.toContain('m3u8');
   fireEvent.click(screen.getByText('Kết thúc phòng'));expect(socket.send).toHaveBeenCalledWith('end');expect(socket.close).toHaveBeenCalled();
 });

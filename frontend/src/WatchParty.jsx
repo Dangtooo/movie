@@ -19,15 +19,15 @@ export function follow(video,timeline,packet,elapsed=0){
   if(video.paused&&!video.ended)return video.play();
 }
 
-export default function WatchParty({videoRef,timeline,movie,server,episode,available,onFollowing}){
+export default function WatchParty({videoRef,timeline,movie,server,episode,available,onFollowing,bingePath}){
   const invitation=new URLSearchParams(location.hash.split('?')[1]).get('room');
   const [panel,setPanel]=useState(!!invitation),[connection,setConnection]=useState(null);
   const [room,setRoom]=useState(''),[count,setCount]=useState(0),[copied,setCopied]=useState(false);
   const [message,setMessage]=useState(''),[blocked,setBlocked]=useState(false);
   const latest=useRef(null),field=useRef(null);
-  const identity=JSON.stringify([movie.slug,server.id,episode.slug]);
+  const identity=JSON.stringify([movie.slug,server.id,episode.slug,...(bingePath?[bingePath]:[])]);
   const host=connection?.host;
-  const link=room?location.origin+location.pathname+'#'+watchUrl(movie.slug,server.id,episode.slug)+'&room='+room:'';
+  const link=room?location.origin+location.pathname+'#'+watchUrl(movie.slug,server.id,episode.slug)+(bingePath?'':'&source=original')+'&room='+room:'';
   const show=()=>{setPanel(true);setCopied(false);};
   function start(join){
     if(!crypto.subtle)return setMessage('Cần mở Cinevo qua HTTPS để xem chung.');
@@ -100,7 +100,7 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
       };
     }
     onFollowing(!host);
-    const events=host?['playing','pause','seeked','ratechange','waiting','ended','canplay']:['loadedmetadata','canplay','seeked','ratechange','play'];
+    const events=host?['playing','pause','seeked','ratechange','waiting','ended','canplay']:['loadedmetadata','canplay','seeked','ratechange','play',...(bingePath?['playing','pause']:[])];
     const listener=host?publish:apply;
     for(const event of events)video.addEventListener(event,listener);
     const timer=host?setInterval(publish,5000):null;
@@ -113,7 +113,7 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
       if(host&&ws?.readyState===1)ws.send('end');
       ws?.close();
     };
-  },[connection,identity,available,videoRef,timeline,onFollowing,host]);
+  },[connection,identity,available,videoRef,timeline,onFollowing,host,bingePath]);
   async function copy(){
     try{await navigator.clipboard.writeText(link);setCopied(true);}
     catch{field.current?.select();setMessage('Chọn và sao chép liên kết bên dưới.');}
@@ -123,7 +123,7 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
     {panel&&<aside className="party-panel" aria-label="Phòng xem chung" onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape')setPanel(false);}}>
       <header><strong>{room?(host?'Bạn là chủ phòng':'Đang xem chung'):'Phòng xem chung'}</strong><button aria-label="Đóng bảng xem chung" onClick={()=>setPanel(false)}><X size={18}/></button></header>
       {!available?<p>Nguồn nhúng không hỗ trợ đồng bộ. Hãy chọn server phát trực tiếp.</p>:<>
-        <p>{room?`${count}/12 người · `:''}Chủ phòng điều khiển phát, tạm dừng, tua và tốc độ. Phòng chỉ dành cho tập này.</p>
+        <p>{room?`${count}/12 người · `:''}Chủ phòng điều khiển phát, tạm dừng và tua. {bingePath?'Giữ tốc độ 1× và nhấn Play trong Binge nếu trình duyệt yêu cầu.':'Tốc độ phát cũng được đồng bộ.'} Phòng chỉ dành cho tập này.</p>
         {message&&<p role="status">{message}</p>}
         {room&&<><input ref={field} aria-label="Liên kết mời" value={link} readOnly onFocus={e=>e.target.select()}/><button className="party-action" onClick={copy}>{copied?<Check size={17}/>:<Copy size={17}/>}{copied?'Đã sao chép':'Sao chép liên kết mời'}</button></>}
         {!connection&&<button className="party-action" onClick={()=>start(!!invitation)}>{invitation?'Tham gia phòng':'Tạo phòng'}</button>}
