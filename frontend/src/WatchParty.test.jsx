@@ -9,8 +9,10 @@ it('follows original-source seconds across different ad filtering and ignores sl
   const packet={position:60,rate:1.5,playing:true};
   follow(v,[{start:10,end:15}],packet,2);
   expect(v.currentTime).toBe(58);expect(v.playbackRate).toBe(1.5);expect(v.play).toHaveBeenCalled();
-  v.paused=false;v.currentTime=59.5;
-  follow(v,[],packet);expect(v.currentTime).toBe(59.5);
+  v.paused=false;v.currentTime=59.8;
+  follow(v,[],packet);expect(v.currentTime).toBe(59.8);
+  follow(v,[],packet,0,true);expect(v.currentTime).toBe(60);
+  v.currentTime=59.4;follow(v,[],packet);expect(v.currentTime).toBe(60);
   follow(v,[],{...packet,playing:false});expect(v.currentTime).toBe(60);expect(v.pause).toHaveBeenCalled();
 });
 it('only shares the room digest with the exact movie and episode, never a media URL or owner key',async()=>{

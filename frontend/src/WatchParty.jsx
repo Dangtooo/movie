@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {Users, X, Copy, Check} from 'lucide-react';
+import {Users, X, Copy, Check, RefreshCw} from 'lucide-react';
 import {watchUrl} from './playback';
 import {cleanToSource,sourceToClean} from './cleanHls';
 import './party.css';
@@ -10,10 +10,13 @@ const valid=id=>/^[0-9a-f]{64}$/.test(id||'');
 const notices={4000:'Chủ phòng đã kết thúc buổi xem.',4003:'Phòng đã đủ 12 người.',4004:'Không tìm thấy phòng cho tập này. Hãy kiểm tra lại liên kết.',4005:'Phòng đang mở ở cửa sổ khác.'};
 
 // Both clients use original-source seconds even when their filtered HLS playlists differ.
-export function follow(video,timeline,packet,elapsed=0){
+export function follow(video,timeline,packet,elapsed=0,force=false){
   if(!video?.readyState)return;
   const target=sourceToClean(packet.position+(packet.playing?elapsed*packet.rate:0),timeline);
-  if(Math.abs(video.currentTime-target)>(packet.playing?1:.25))video.currentTime=Math.min(target,video.duration||target);
+  const drift=Math.abs(video.currentTime-target);
+  const tolerance=force ? .08 : packet.playing ? .45 : .15;
+  if(drift>tolerance&&(force||!video.seeking&&!video.buffering||drift>2))
+    video.currentTime=Math.min(target,video.duration||target);
   if(video.playbackRate!==packet.rate)video.playbackRate=packet.rate;
   if(!packet.playing){if(!video.paused)video.pause();return;}
   if(video.paused&&!video.ended)return video.play();
@@ -24,7 +27,8 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
   const [panel,setPanel]=useState(!!invitation),[connection,setConnection]=useState(null);
   const [room,setRoom]=useState(''),[count,setCount]=useState(0),[copied,setCopied]=useState(false);
   const [message,setMessage]=useState(''),[blocked,setBlocked]=useState(false);
-  const latest=useRef(null),field=useRef(null);
+  const latest=useRef(null),field=useRef(null),requestSync=useRef(null);
+  const [syncing,setSyncing]=useState(false);
   const identity=JSON.stringify([movie.slug,server.id,episode.slug,...(bingePath?[bingePath]:[])]);
   const host=connection?.host;
   const link=room?location.origin+location.pathname+'#'+watchUrl(movie.slug,server.id,episode.slug)+(bingePath?'':'&source=original')+'&room='+room:'';
@@ -41,7 +45,8 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
   useEffect(()=>{
     if(!connection||!available)return;
     const video=videoRef.current;
-    let leaderOnline=false,disconnectTimer;
+    let leaderOnline=false,disconnectTimer,syncTimer,requestedAt=null,delay=0,lastRequest=-Infinity;
+    setSyncing(false);
     let active=true,retries=0,welcomed=false,ws,retryTimer,publishTimer,watchdog,offlineTimer,lastSent=-Infinity;
     const stop=text=>{
       if(!active)return;
@@ -51,18 +56,32 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
     function publish(){
       if(!host||!welcomed||ws?.readyState!==1||!video.readyState)return;
       clearTimeout(publishTimer);
-      const wait=120-(performance.now()-lastSent);
+      const wait=85-(performance.now()-lastSent);
       if(wait>0){publishTimer=setTimeout(publish,wait+5);return;}
       lastSent=performance.now();
       ws.send(JSON.stringify({position:cleanToSource(video.currentTime,timeline.current),playing:!video.paused&&!video.ended&&!video.seeking&&video.readyState>=3,rate:video.playbackRate}));
     }
-    function apply(){
+    function apply(force=false){
       if(!active||host||!leaderOnline||!latest.current)return;
       const packet=latest.current;
-      follow(video,timeline.current,packet,(performance.now()-packet.received)/1000)?.catch(()=>{
+      follow(video,timeline.current,packet,(performance.now()-packet.received)/1000+delay,force)?.catch(()=>{
         if(active&&latest.current?.playing)setBlocked(true);
       });
     }
+    requestSync.current=()=>{
+      if(!welcomed||!leaderOnline||ws?.readyState!==1||host||requestedAt!==null)return;
+      if(performance.now()-lastRequest<1500)return;
+      clearTimeout(syncTimer);
+      requestedAt=lastRequest=performance.now();
+      setSyncing(true);setMessage('');
+      ws.send('resync');
+      // A user gesture also lets browsers resume media blocked by autoplay.
+      if(latest.current?.playing&&video.paused)apply();
+      syncTimer=setTimeout(()=>{
+        requestedAt=null;setSyncing(false);
+        if(leaderOnline)setMessage('Chưa nhận được phản hồi. Hãy thử đồng bộ lại.');
+      },2500);
+    };
     function retry(code){
       if(!active)return;
       clearTimeout(watchdog);welcomed=false;leaderOnline=false;
@@ -92,20 +111,35 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
             disconnectTimer=setTimeout(()=>video.pause(),2000);
             offlineTimer=setTimeout(()=>stop('Chủ phòng đã rời phòng.'),30000);
           }else{setMessage('');publish();}
+        }else if(data.type==='resync'&&host){
+          publish();
         }else if(data.type==='sync'&&!host){
-          latest.current={...data,received:performance.now()};
+          const received=performance.now(),manual=requestedAt!==null;
+          if(manual){
+            delay=Math.min(.25,(received-requestedAt)/2000);
+            requestedAt=null;clearTimeout(syncTimer);
+            setSyncing(false);
+          }
+          latest.current={...data,received};
           if(!data.playing)setBlocked(false);
-          apply();
+          setMessage('');
+          apply(manual);
         }
       };
     }
     onFollowing(!host);
     const events=host?['playing','pause','seeked','ratechange','waiting','ended','canplay']:['loadedmetadata','canplay','seeked','ratechange','play',...(bingePath?['playing','pause']:[])];
-    const listener=host?publish:apply;
+    const listener=host?publish:()=>apply();
+    const visible=()=>{if(!document.hidden&&!host)requestSync.current?.();};
+    document.addEventListener('visibilitychange',visible);
     for(const event of events)video.addEventListener(event,listener);
-    const timer=host?setInterval(publish,5000):null;
+    const timer=host?setInterval(()=>{
+      if(!video.paused||performance.now()-lastSent>=10000)publish();
+    },2000):null;
     connect();
     return ()=>{
+      document.removeEventListener('visibilitychange',visible);
+      requestSync.current=null;clearTimeout(syncTimer);
       active=false;latest.current=null;onFollowing(false);
       clearInterval(timer);clearTimeout(retryTimer);clearTimeout(publishTimer);clearTimeout(watchdog);clearTimeout(offlineTimer);
       for(const event of events)video.removeEventListener(event,listener);
@@ -123,8 +157,9 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
     {panel&&<aside className="party-panel" aria-label="Phòng xem chung" onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape')setPanel(false);}}>
       <header><strong>{room?(host?'Bạn là chủ phòng':'Đang xem chung'):'Phòng xem chung'}</strong><button aria-label="Đóng bảng xem chung" onClick={()=>setPanel(false)}><X size={18}/></button></header>
       {!available?<p>Nguồn nhúng không hỗ trợ đồng bộ. Hãy chọn server phát trực tiếp.</p>:<>
-        <p>{room?`${count}/12 người · `:''}Chủ phòng điều khiển phát, tạm dừng và tua. {bingePath?'Giữ tốc độ 1× và nhấn Play trong Binge nếu trình duyệt yêu cầu.':'Tốc độ phát cũng được đồng bộ.'} Phòng chỉ dành cho tập này.</p>
+        <p>{room?`${count}/12 người · `:''}Chủ phòng điều khiển phát, tạm dừng và tua. {bingePath?'Giữ tốc độ 1× và nhấn Play trong khung phim nếu trình duyệt yêu cầu.':'Tốc độ phát cũng được đồng bộ.'} Phòng chỉ dành cho tập này.</p>
         {message&&<p role="status">{message}</p>}
+        {room&&!host&&<button className="party-action" disabled={syncing||count<2} onClick={()=>requestSync.current?.()}><RefreshCw size={17}/>{syncing?'Đang đồng bộ…':'Đồng bộ ngay'}</button>}
         {room&&<><input ref={field} aria-label="Liên kết mời" value={link} readOnly onFocus={e=>e.target.select()}/><button className="party-action" onClick={copy}>{copied?<Check size={17}/>:<Copy size={17}/>}{copied?'Đã sao chép':'Sao chép liên kết mời'}</button></>}
         {!connection&&<button className="party-action" onClick={()=>start(!!invitation)}>{invitation?'Tham gia phòng':'Tạo phòng'}</button>}
         {connection&&<button className="party-leave" onClick={leave}>{room?(host?'Kết thúc phòng':'Rời phòng'):'Hủy'}</button>}

@@ -8,13 +8,12 @@ import {eventVersion} from './events';
 import {getStorageScope,saveLocalProgress} from './storage';
 import './binge.css';
 
-export default function BingePlayer({movie,server,episode,progress,onBack,onOriginal,onEpisodes,onNext,onEnded}){
+export default function BingePlayer({movie,server,episode,progress,onBack,onEpisodes,onNext,onEnded}){
   const frame=useRef(null),timeline=useRef([]),media=useRef(null),initial=useRef(progress);
   if(!media.current)media.current=new BingeMedia(frame);
   const [following,setFollowing]=useState(false),[notice,setNotice]=useState(''),[offline,setOffline]=useState(false);
   const invited=new URLSearchParams(location.hash.split('?')[1]).has('room');
   const callbacks=useRef({});callbacks.current={onEnded,movie,server,episode};
-  const sourceName=movie.provider==='nc'?'NguonC':'KKPhim';
   useEffect(()=>{
     const video=media.current,owner=getStorageScope(),sessionVersion=getSessionVersion();
     let active=true,measured=false,lastRemote=0,lastLocal=0,opened=false;
@@ -24,7 +23,7 @@ export default function BingePlayer({movie,server,episode,progress,onBack,onOrig
       if(!opened||getStorageScope()!==owner||getSessionVersion()!==sessionVersion)return;
       const {movie,server,episode}=callbacks.current;
       const body={server:server.id,episode_slug:episode.slug,episode_name:episode.name,event_version:eventVersion(initial.current?.event_version||0)};
-      if(measured){body.position=video.currentTime;body.duration=video.duration||null;}
+      if(measured){body.position=video.position;body.duration=video.duration||null;}
       saveLocalProgress(movie,body,owner);lastLocal=Date.now();
       if(!remote)return;
       lastRemote=lastLocal;
@@ -34,7 +33,7 @@ export default function BingePlayer({movie,server,episode,progress,onBack,onOrig
     function receive(message){
       const event=video.receive(message);
       if(!event)return;
-      if(event==='error'){setNotice('Binge gặp lỗi nguồn phát. Hãy thử server khác trong player.');return;}
+      if(event==='error'){setNotice('Không phát được phim. Hãy thử đổi server.');return;}
       if(event==='duration'||event==='serverchange')clearTimeout(timer);
       if(event==='duration'&&resume>0){
         if(resume<video.duration-1)video.currentTime=resume;
@@ -60,13 +59,12 @@ export default function BingePlayer({movie,server,episode,progress,onBack,onOrig
   return <section className="binge-player">
     <div className="player-top binge-bar">
       <button className="player-icon" aria-label="Quay lại" onClick={onBack}><ArrowLeft/></button>
-      <div className="binge-name"><h1>{movie.name}</h1><span>Binge · {episode.name}{following?' · Theo chủ phòng':''}</span></div>
-      {onOriginal&&<button className="binge-source" onClick={onOriginal}>{sourceName}</button>}
+      <div className="binge-name"><h1>{movie.name}</h1><span>Server chính · {episode.name}{following?' · Theo chủ phòng':''}</span></div>
       <WatchParty videoRef={media} timeline={timeline} movie={movie} server={server} episode={episode} available onFollowing={setFollowing} bingePath={episode.binge}/>
       {onNext&&!following&&<button className="player-icon" aria-label="Tập tiếp" onClick={onNext}><SkipForward/></button>}
-      <button className="player-icon" aria-label="Chọn tập" onClick={onEpisodes}><List/></button>
+      <button className="server-toggle" aria-label="Server và tập" onClick={onEpisodes}><List size={20}/><b>Server và tập</b></button>
     </div>
-    {(notice||offline)&&<p role="status">{notice||'Tiến độ đã lưu trên thiết bị, chưa đồng bộ được.'} {notice&&onOriginal&&<button className="binge-source" onClick={onOriginal}>Xem bằng {sourceName}</button>}</p>}
-    <iframe ref={frame} title={'Binge · '+movie.name+' · '+episode.name} src={bingeUrl(episode.binge,invited)} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/>
+    {(notice||offline)&&<p role="status">{notice||'Tiến độ đã lưu trên thiết bị, chưa đồng bộ được.'}</p>}
+    <iframe ref={frame} title={'Server chính · '+movie.name+' · '+episode.name} src={bingeUrl(episode.binge,invited)} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/>
   </section>;
 }

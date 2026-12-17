@@ -78,14 +78,22 @@ async def room(ws: WebSocket):
             raw = await asyncio.wait_for(ws.receive_text(), max(0, until-time.monotonic()))
             if len(raw) > 256:
                 return await ws.close(1008)
-            if not host or ws not in peers:
+            if ws not in peers:
+                continue
+            now = time.monotonic()
+            if not host:
+                if raw == 'resync' and now-last >= 1.5:
+                    last = now
+                    owner = next((s for s in peers if peers[s]), None)
+                    if owner:
+                        await owner.send_json(dict(type='resync'))
                 continue
             if raw == 'end':
                 await asyncio.gather(*(s.close(4000) for s in list(peers)), return_exceptions=True)
                 return
-            if time.monotonic()-last < .07:
+            if last > now + .07:
                 continue
-            last = time.monotonic()
+            last = max(now, last) + .07
             packet = sync_packet(raw)
             if packet:
                 await broadcast(peers, packet)
