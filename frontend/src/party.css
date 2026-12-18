@@ -1,6 +1,8 @@
 .player-top .party-button { margin-left:auto; display:flex; flex-shrink:0; align-items:center; gap:8px; padding:10px 14px; border-radius:24px; border:1px solid #ffffff50; background:#181818b8; color:white; font-size:14px; }
 .player-top .party-button.joined { border-color:#ff5159; background:#9e1722c9; }
-.party-action:disabled {opacity:.65;cursor:wait;}
+.player-top .party-sync {margin-left:0; background:#181818e6;}
+.party-sync:disabled {opacity:.65;}
+.party-sync:not(:disabled):hover {background:#38383e;}
 .party-panel { position:absolute; right:var(--gutter); top:84px; width:min(360px,calc(100% - 2 * var(--gutter))); max-height:calc(100dvh - 100px); overflow:auto; padding:20px; border-radius:14px; background:#1c1c20fa; box-shadow:0 14px 60px #0009; border:1px solid #ffffff20; font-size:14px; cursor:auto; z-index:12; pointer-events:auto; }
 .party-panel header,.party-panel button { display:flex; align-items:center; gap:8px; }
 .party-panel header { justify-content:space-between; font-size:18px; }

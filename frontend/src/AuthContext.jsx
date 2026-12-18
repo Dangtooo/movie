@@ -53,6 +53,16 @@ export function AuthProvider({children}) {
     setError('');broadcast();return data.user;
   }
   async function logout(){generation.current++;await api('/auth/logout',{method:'POST'});generation.current++;apply(null);setError('');broadcast();}
-  return <Context.Provider value={{user,loading,error,refresh,logout,login:body=>authenticate('login',body),register:body=>authenticate('register',body)}}>{children}</Context.Provider>;
+  async function deleteAccount(password){
+    const id=user.id;
+    await api('/auth/account',{method:'DELETE',headers:{'X-Cinevo-Identity':id},body:JSON.stringify({password})});
+    if(known.current===id){generation.current++;apply(null);setError('');}
+    try{
+      const prefix='cinevo.user.'+id+'.';
+      for(const key of Object.keys(localStorage))if(key.startsWith(prefix))localStorage.removeItem(key);
+    }catch{/* Storage disabled. */}
+    broadcast();
+  }
+  return <Context.Provider value={{user,loading,error,refresh,logout,deleteAccount,login:body=>authenticate('login',body),register:body=>authenticate('register',body)}}>{children}</Context.Provider>;
 }
 export const useAuth=()=>useContext(Context);

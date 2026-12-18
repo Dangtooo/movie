@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { Database } from './db';
 import { ApiError, type Env } from './types';
-import { authenticate, cookie, currentAccount, requireAccount, sessionCookie, userJson, type AppEnv } from './auth';
+import { authenticate, deleteAccount, cookie, currentAccount, requireAccount, sessionCookie, userJson, type AppEnv } from './auth';
 import { tokenHash } from './passwords';
 import { detail, lookup, movieJson, progressJson, source, storeMovie } from './source';
 import { catalogs, catalogStatus, listing } from './catalog';
@@ -51,6 +51,7 @@ app.get('/api/auth/me',async c => {
 });
 app.post('/api/auth/register',c => authenticate(c,true));
 app.post('/api/auth/login',c => authenticate(c,false));
+app.delete('/api/auth/account',deleteAccount);
 app.post('/api/auth/logout',async c => {
   const raw = cookie(c.req.raw,'cinevo_session');
   if (raw) await c.get('db').query('DELETE FROM account_sessions WHERE token_hash=$1',[await tokenHash(raw)]);

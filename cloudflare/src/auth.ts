@@ -85,6 +85,28 @@ async function startSession(c: Ctx, account: Account) {
     VALUES ($1,$2,$3,now())`, [await tokenHash(raw),account.id,new Date(Date.now()+lifetime*1000)]);
   return { raw, lifetime };
 }
+export async function deleteAccount(c: Ctx) {
+  if(c.env.PERSONAL_ONLY!=='true')throw new ApiError(404,'Không hỗ trợ trên hệ thống này.');
+  const account=await requireAccount(c,true);
+  const changed=new ApiError(409,'Phiên tài khoản đã thay đổi. Vui lòng tải lại.');
+  if(c.req.header('X-Cinevo-Identity')!==account.id)throw changed;
+  const body=await jsonBody(c.req.raw,true);
+  if(Object.keys(body).length!==1||typeof body.password!=='string'||!body.password||Array.from(body.password).length>128)
+    throw new ApiError(422,'Mật khẩu không hợp lệ.');
+  await throttle(c,account.email);
+  const db=c.get('db');
+  const [row]=await db.query('SELECT password_hash FROM accounts WHERE id=$1',[account.id]);
+  if(!row)throw changed;
+  if(!await verifyPassword(body.password,row.password_hash))throw new ApiError(403,'Mật khẩu không đúng.');
+  // Personal schema: profile -> personal records + account -> all sessions.
+  const removed=await db.query(`DELETE FROM viewer_profiles p USING accounts a, account_sessions s
+    WHERE p.id=$1 AND NOT p.retired AND a.profile_id=p.id AND a.id=$2 AND a.password_hash=$3
+    AND s.account_id=a.id AND s.token_hash=$4 AND s.expires_at>now() RETURNING p.id`,
+    [account.profile_id,account.id,row.password_hash,await tokenHash(cookie(c.req.raw,'cinevo_session'))]);
+  if(!removed.length)throw changed;
+  c.header('Set-Cookie',sessionCookie(''));
+  return c.json({user:null});
+}
 export async function authenticate(c: Ctx, register: boolean) {
   const body = await jsonBody(c.req.raw, true);
   // Use the original Python/Pydantic validators verbatim (including Unicode/email normalization).
