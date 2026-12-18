@@ -22,6 +22,22 @@ it('merges guest data once, persists no password/token, and isolates another acc
   expect(JSON.stringify(localStorage)).not.toContain('test-password');expect(JSON.stringify(localStorage)).not.toContain('cinevo_session');
   expect(setApiIdentity).toHaveBeenCalledWith(a.id);expect(setApiIdentity).toHaveBeenLastCalledWith(b.id);
 });
+it('deletes only the confirmed account namespace after the server accepts the password',async()=>{
+  let auth;
+  function Capture(){auth=useAuth();return null;}
+  api.mockResolvedValueOnce({user:a});
+  render(<AuthProvider><Capture/></AuthProvider>);
+  await waitFor(()=>expect(auth.user?.id).toBe(a.id));
+  const key=id=>`cinevo.user.${id}.progress`;
+  localStorage.setItem(key(a.id),'{}');localStorage.setItem(key(b.id),'{}');
+  api.mockRejectedValueOnce(new Error('denied'));
+  await expect(auth.deleteAccount('wrong')).rejects.toThrow('denied');
+  expect(auth.user).toEqual(a);expect(localStorage.getItem(key(a.id))).toBe('{}');
+  await act(async()=>auth.deleteAccount('test-password'));
+  expect(api).toHaveBeenLastCalledWith('/auth/account',{method:'DELETE',headers:{'X-Cinevo-Identity':a.id},body:JSON.stringify({password:'test-password'})});
+  expect(auth.user).toBeNull();expect(localStorage.getItem(key(a.id))).toBeNull();
+  expect(localStorage.getItem(key(b.id))).toBe('{}');
+});
 it('ignores a stale session refresh which resolves after a successful login',async()=>{
   render(<AuthProvider><Probe/></AuthProvider>);await waitFor(()=>expect(screen.getByText('guest')).toBeTruthy());
   let release;api.mockImplementation(path=>path==='/auth/me'?new Promise(resolve=>{release=()=>resolve({user:null});}):Promise.resolve({user:b}));

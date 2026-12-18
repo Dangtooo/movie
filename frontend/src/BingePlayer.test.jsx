@@ -52,7 +52,9 @@ it('relays real adapter events between two room clients without applying the gue
   guest.signal('seek',120);guest.signal('play');
   expect(host.ui.queryByText('Đồng bộ ngay')).toBeNull();
   host.signal('time',128);guest.send.mockClear();
-  fireEvent.click(guest.ui.getByText('Đồng bộ ngay'));
+  fireEvent.click(guest.ui.getByLabelText('Đóng bảng xem chung'));
+  expect(guest.ui.queryByLabelText('Phòng xem chung')).toBeNull();
+  fireEvent.click(guest.ui.getByRole('button',{name:'Đồng bộ ngay'}));
   await waitFor(()=>expect(guest.send.mock.calls.some(([p])=>p.command==='seek'&&p.value>=128)).toBe(true));
   host.signal('pause');
   await waitFor(()=>expect(guest.send.mock.calls.some(([p])=>p.command==='pause')).toBe(true));

@@ -24,15 +24,15 @@ it.skipIf(!url)('runs account, collection and resume operations without a catalo
     }}} as unknown as Env;
     const pending:Promise<unknown>[]=[];
     const ctx={waitUntil:(p:Promise<unknown>)=>pending.push(p)} as unknown as ExecutionContext;
-    let cookie='';
+    let cookie='',identity='',password='';
     async function request(path:string,method='GET',body?:object){
-      const r=await worker.fetch(new Request('https://cinevo.test/api/'+path,{method,headers:{Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)}),env,ctx);
+      const r=await worker.fetch(new Request('https://cinevo.test/api/'+path,{method,headers:{Cookie:cookie,'Content-Type':'application/json','X-Cinevo-Identity':identity},body:JSON.stringify(body)}),env,ctx);
       await Promise.all(pending.splice(0));return r;
     }
     async function register(){
-      cookie='';
-      const r=await request('auth/register','POST',{email:crypto.randomUUID()+'@example.com',name:'Test',password:crypto.randomUUID()+'Aa1'});
-      expect(r.status).toBe(201);cookie=r.headers.get('Set-Cookie')!.split(';')[0];
+      cookie='';identity='';password=crypto.randomUUID()+'Aa1';
+      const r=await request('auth/register','POST',{email:crypto.randomUUID()+'@example.com',name:'Test',password});
+      expect(r.status).toBe(201);identity=(await r.json() as {user:{id:string}}).user.id;cookie=r.headers.get('Set-Cookie')!.split(';')[0];
     }
     expect((await request('favorites')).status).toBe(401);
     await register();expect((await request('movies')).status).toBe(404);
@@ -44,7 +44,21 @@ it.skipIf(!url)('runs account, collection and resume operations without a catalo
     expect(await (await request('progress/film','POST',progress)).json()).toMatchObject({saved:true});
     expect(await (await request('progress/film','POST',{...progress,event_version:1,position:0})).json()).toMatchObject({saved:false});
     expect(await (await request('library/film')).json()).toMatchObject({favorite:true,progress:[{position:24}]});
+    const first={cookie,identity,password};
     await register();expect(await (await request('favorites')).json()).toEqual({items:[],likes:[]});
     expect(await (await request('continue')).json()).toEqual({items:[]});
+    const other={cookie,identity};
+    cookie=first.cookie;
+    expect((await request('auth/account','DELETE',{password:first.password})).status).toBe(409);
+    identity=first.identity;
+    expect((await request('auth/account','DELETE',{password:'incorrect'})).status).toBe(403);
+    const profile=(await db.query('SELECT profile_id FROM accounts WHERE id=$1',[identity])).rows[0].profile_id;
+    expect((await request('auth/account','DELETE',{password:first.password})).status).toBe(200);
+    expect((await request('favorites')).status).toBe(401);
+    for(const [table,key,value] of [['viewer_profiles','id',profile],['accounts','id',identity],['account_sessions','account_id',identity],['cinevo_personal','profile_id',profile]]){
+      expect((await db.query('SELECT 1 FROM '+table+' WHERE '+key+'=$1',[value])).rows).toHaveLength(0);
+    }
+    cookie=other.cookie;identity=other.identity;
+    expect((await request('favorites')).status).toBe(200);
   }finally{helper.kill();await db.end();}
 },30000);

@@ -93,6 +93,16 @@ svg { flex-shrink: 0; }
 .nav-dropdown a, .nav-dropdown > span { display: block; padding: 10px 20px; font-size: 14px; }
 .nav-dropdown a:hover { text-decoration: underline; }
 .profile-dropdown { right: 0; }
+.profile-dropdown .delete-account, .account-removal [role=alert] { color:#ff9098; }
+.account-removal { margin:auto; width:min(440px,calc(100% - 28px)); padding:24px; color:#fff; border:1px solid #444; border-radius:14px; background:#18181b; }
+.account-removal::backdrop { background:#000b; }
+.account-removal form { display:grid; gap:18px; font-size:15px; }
+.account-removal p { color:#ccc; line-height:1.55; overflow-wrap:anywhere; }
+.account-removal input[type=password] { display:block; width:100%; margin-top:8px; padding:12px; color:white; background:#101012; border:1px solid #666; border-radius:6px; font-size:16px; }
+.account-removal .remove-confirm, .account-removal footer { display:flex; gap:10px; align-items:center; }
+.account-removal input[type=checkbox] { accent-color:var(--accent); width:18px; height:18px; flex-shrink:0; }
+.account-removal footer { justify-content:flex-end; flex-wrap:wrap; }
+.account-removal footer .button { padding:11px 16px; font-size:15px; }
 .profile-dropdown > span { color: #aaa; border-bottom: 1px solid #444; margin-bottom: 8px; padding-top: 0; }
 .profile-dropdown p { font-size: 12px; color: var(--muted); padding: 8px 20px 0; }
 .mobile-nav { display: none; position: relative; }

@@ -154,12 +154,12 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
   }
   return <>
     <button className={'party-button'+(room?' joined':'')} aria-label="Xem chung" aria-expanded={panel} onClick={()=>panel?setPanel(false):show()}><Users size={19}/><b>{room?count+' người':'Xem chung'}</b></button>
+    {room&&!host&&available&&<button className="party-button party-sync" aria-label="Đồng bộ ngay" title="Đồng bộ ngay" disabled={syncing||count<2} onClick={()=>requestSync.current?.()}><RefreshCw size={18}/><b>{syncing?'Đang đồng bộ…':'Đồng bộ ngay'}</b></button>}
     {panel&&<aside className="party-panel" aria-label="Phòng xem chung" onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape')setPanel(false);}}>
       <header><strong>{room?(host?'Bạn là chủ phòng':'Đang xem chung'):'Phòng xem chung'}</strong><button aria-label="Đóng bảng xem chung" onClick={()=>setPanel(false)}><X size={18}/></button></header>
       {!available?<p>Nguồn nhúng không hỗ trợ đồng bộ. Hãy chọn server phát trực tiếp.</p>:<>
         <p>{room?`${count}/12 người · `:''}Chủ phòng điều khiển phát, tạm dừng và tua. {bingePath?'Giữ tốc độ 1× và nhấn Play trong khung phim nếu trình duyệt yêu cầu.':'Tốc độ phát cũng được đồng bộ.'} Phòng chỉ dành cho tập này.</p>
         {message&&<p role="status">{message}</p>}
-        {room&&!host&&<button className="party-action" disabled={syncing||count<2} onClick={()=>requestSync.current?.()}><RefreshCw size={17}/>{syncing?'Đang đồng bộ…':'Đồng bộ ngay'}</button>}
         {room&&<><input ref={field} aria-label="Liên kết mời" value={link} readOnly onFocus={e=>e.target.select()}/><button className="party-action" onClick={copy}>{copied?<Check size={17}/>:<Copy size={17}/>}{copied?'Đã sao chép':'Sao chép liên kết mời'}</button></>}
         {!connection&&<button className="party-action" onClick={()=>start(!!invitation)}>{invitation?'Tham gia phòng':'Tạo phòng'}</button>}
         {connection&&<button className="party-leave" onClick={leave}>{room?(host?'Kết thúc phòng':'Rời phòng'):'Hủy'}</button>}

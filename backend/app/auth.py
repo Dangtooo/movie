@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from .auth_inputs import LoginInput, RegisterInput
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -197,6 +198,41 @@ def login(body: LoginInput, request: Request, response: Response, db: DB):
     db.commit()
     write_session(response, raw, lifetime)
     return {"user": user_json(account)}
+
+
+class DeleteAccountInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: SecretStr = Field(min_length=1, max_length=128)
+
+
+@router.delete("/account")
+def delete_account(body: DeleteAccountInput, request: Request, response: Response, db: DB):
+    if not settings.personal_only:
+        raise HTTPException(404, "Không hỗ trợ trên hệ thống này.")
+    account = current_account(request, db)
+    if not account:
+        raise HTTPException(401, "Vui lòng đăng nhập lại.")
+    changed = HTTPException(409, "Phiên tài khoản đã thay đổi. Vui lòng tải lại.")
+    if request.headers.get("X-Cinevo-Identity") != account.id:
+        raise changed
+    uid, profile, encoded = account.id, account.profile_id, account.password_hash
+    throttle(request, db, account.email)
+    if not verify_password(body.password.get_secret_value(), encoded):
+        raise HTTPException(403, "Mật khẩu không đúng.")
+    # Recheck the exact session and credentials at deletion time. The personal
+    # schema cascades this single profile deletion to data, account and sessions.
+    owner = select(Account.profile_id).join(AccountSession).where(
+        Account.id == uid, Account.password_hash == encoded,
+        AccountSession.token_hash == token_hash(request.cookies[COOKIE]),
+        AccountSession.expires_at > now())
+    removed = db.scalar(delete(ViewerProfile).where(
+        ViewerProfile.id == profile, ViewerProfile.id.in_(owner), ViewerProfile.retired.is_(False)
+    ).returning(ViewerProfile.id).execution_options(synchronize_session=False))
+    if not removed:
+        raise changed
+    db.commit()
+    response.delete_cookie(COOKIE, path="/", httponly=True, secure=settings.cookie_secure, samesite="lax")
+    return {"user": None}
 
 
 @router.post("/logout")
