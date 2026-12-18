@@ -54,12 +54,19 @@ export class WatchRoom {
     const info=seat(ws),now=Date.now();
     if(now>=info.until){ws.close(4001,'Renew');return;}
     if(typeof raw!=='string'||raw.length>256){ws.close(1008,'Invalid');return;}
-    if(!info.host||ws.readyState!==1)return;
+    if(ws.readyState!==1)return;
+    if(!info.host){
+      if(raw!=='resync'||now-info.last<1500)return;
+      info.last=now;ws.serializeAttachment(info);
+      this.peers().find(s=>seat(s).host)?.send('{"type":"resync"}');
+      return;
+    }
     if(raw==='end'){
       for(const peer of this.peers())peer.close(4000,'Ended');return;
     }
-    if(now-info.last<70)return;
-    info.last=now;ws.serializeAttachment(info);
+    // Allow short bursts (seek + play) without dropping the final state on jitter.
+    if(info.last>now+70)return;
+    info.last=Math.max(now,info.last)+70;ws.serializeAttachment(info);
     let data;try{data=JSON.parse(raw);}catch{return;}
     const {position,playing,rate}=data||{};
     if(typeof playing!=='boolean'||!Number.isFinite(position)||position<0||position>604800||!Number.isFinite(rate)||rate<0.25||rate>4)return;

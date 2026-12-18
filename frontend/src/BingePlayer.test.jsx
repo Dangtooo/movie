@@ -6,7 +6,7 @@ import BingePlayer from './BingePlayer';
 import {BINGE_ORIGIN} from './binge';
 
 vi.mock('./api',()=>({getSessionVersion:()=>1,api:vi.fn(async()=>({saved:true}))}));
-const props={movie:{slug:'test-film',name:'Film',provider:'kk'},server:{id:'31d280a329bf7f5f'},episode:{name:'Full',slug:'full',binge:'/embed/movie/83533'},onEnded:vi.fn(),onOriginal:vi.fn()};
+const props={movie:{slug:'test-film',name:'Film',provider:'kk'},server:{id:'31d280a329bf7f5f'},episode:{name:'Full',slug:'full',binge:'/embed/movie/83533'},onEnded:vi.fn(),onEpisodes:vi.fn()};
 function mount(){
   const view=render(<BingePlayer {...props} progress={{position:66,event_version:20}}/>);
   const frame=view.container.querySelector('iframe');
@@ -15,16 +15,16 @@ function mount(){
   return {ui:within(view.container),send,signal};
 }
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();location.hash='';});
-it('restores once, saves measured progress in the existing profile schema and offers the original server',()=>{
+it('restores once, saves measured progress in the existing profile schema and opens the shared server picker',()=>{
   const {signal,send,ui}=mount();
   signal('duration',300);signal('duration',300);
   expect(send).toHaveBeenCalledTimes(1);expect(send.mock.calls[0][0]).toMatchObject({command:'seek',value:66});
   signal('play');signal('time',76);signal('pause');
   const [path,options]=api.mock.calls.at(-1);
   expect(path).toBe('/progress/test-film');
-  expect(JSON.parse(options.body)).toMatchObject({server:props.server.id,episode_slug:'full',position:76,duration:300});
+  expect(JSON.parse(options.body)).toMatchObject({server:props.server.id,episode_slug:'full',position:expect.closeTo(76,1),duration:300});
   expect(options.body).not.toContain('bingeapi');
-  fireEvent.click(ui.getByText('KKPhim'));expect(props.onOriginal).toHaveBeenCalled();
+  fireEvent.click(ui.getByText('Server và tập'));expect(props.onEpisodes).toHaveBeenCalled();
 });
 it('relays real adapter events between two room clients without applying the guest resume point',async()=>{
   vi.stubGlobal('crypto',webcrypto);
@@ -32,7 +32,7 @@ it('relays real adapter events between two room clients without applying the gue
   vi.stubGlobal('WebSocket',class {
     constructor(url,protocol){this.protocol=protocol;this.readyState=1;sockets.push(this);}
     receive(payload){this.onmessage({data:JSON.stringify(payload)});}
-    send(raw){if(raw!=='end')sockets[1]?.receive({type:'sync',...JSON.parse(raw)});}
+    send(raw){if(raw==='resync')return sockets[0].receive({type:'resync'});if(raw!=='end')sockets[1]?.receive({type:'sync',...JSON.parse(raw)});}
     close(){}
   });
   const host=mount(),id='1'.repeat(64);
@@ -49,6 +49,11 @@ it('relays real adapter events between two room clients without applying the gue
   host.signal('duration',300);host.signal('seek',120);host.signal('play');
   await waitFor(()=>expect(guest.send.mock.calls.some(([p])=>p.command==='play')).toBe(true));
   expect(guest.send.mock.calls.some(([p])=>p.command==='seek'&&p.value>=120)).toBe(true);
-  guest.signal('seek',120);guest.signal('play');host.signal('pause');
+  guest.signal('seek',120);guest.signal('play');
+  expect(host.ui.queryByText('Đồng bộ ngay')).toBeNull();
+  host.signal('time',128);guest.send.mockClear();
+  fireEvent.click(guest.ui.getByText('Đồng bộ ngay'));
+  await waitFor(()=>expect(guest.send.mock.calls.some(([p])=>p.command==='seek'&&p.value>=128)).toBe(true));
+  host.signal('pause');
   await waitFor(()=>expect(guest.send.mock.calls.some(([p])=>p.command==='pause')).toBe(true));
 });

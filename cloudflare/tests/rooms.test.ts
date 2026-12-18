@@ -15,6 +15,15 @@ it('only the host can broadcast valid playback fields or end a room',()=>{
   expect(guest.send).toHaveBeenCalledWith(JSON.stringify({type:'sync',position:20,playing:true,rate:1.5}));
   room.webSocketMessage(host,'end');expect(guest.close).toHaveBeenCalledWith(4000,'Ended');
 });
+it('forwards only a rate-limited sync request to the host and preserves rapid host updates',()=>{
+  const host=seat(true),guest=seat(false);
+  const room=new WatchRoom({getWebSockets:()=>[host,guest]} as unknown as DurableObjectState);
+  room.webSocketMessage(guest,'resync');room.webSocketMessage(guest,'resync');
+  expect(host.send).toHaveBeenCalledExactlyOnceWith('{"type":"resync"}');
+  expect(guest.send).not.toHaveBeenCalled();
+  for(const playing of [true,false])room.webSocketMessage(host,JSON.stringify({position:80,playing,rate:1}));
+  expect(guest.send).toHaveBeenCalledTimes(2);
+});
 it('rejects malformed, out-of-range and expired control messages',()=>{
   const host=seat(true),guest=seat(false);
   const room=new WatchRoom({getWebSockets:()=>[host,guest]} as unknown as DurableObjectState);

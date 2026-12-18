@@ -5,7 +5,7 @@ import { Check, ChevronDown, Play, Plus, ThumbsUp } from 'lucide-react';
 import { useFavorites } from './FavoritesContext';
 import { useDetailModal } from './ModalContext';
 import { rememberRoute } from './liveCatalog';
-import { playPath, watchUrl } from './playback';
+import { playable, playPath, watchUrl } from './playback';
 
 export function useNear(ref, margin = '600px') {
   const [near, setNear] = useState(false);
@@ -84,7 +84,17 @@ export function MovieGrid({ items, compact = false }) {
     return <motion.div className="grid-cell" style={{zIndex:hovered===i?30:1}} key={movie.slug} variants={{ hidden:{ opacity:0, y:reduced ? 0 : 18 }, visible:{ opacity:1, y:0 } }} transition={{ duration:.4 }}><div className="grid-neighbor" style={{transform:'translateX('+offset+'px)'}}><MovieCard movie={movie} index={i} compact={compact} onHover={hover}/></div></motion.div>;
   })}</motion.div>;
 }
-export function EpisodeSelector({ movie, serverId, episodeSlug, onServer, onEpisode }) {
-  const server = movie.episodes?.find(s => s.id === serverId);
-  return <section className="episode-panel" aria-label="Chọn tập"><div className="server-list">{movie.episodes?.map(s => <button key={s.id} className={s.id === serverId ? 'selected' : ''} onClick={() => onServer(s)} aria-pressed={s.id === serverId}>{s.server_name}</button>)}</div><div className="episodes">{server?.server_data.map((ep,i) => ep.binge || ep.link_m3u8 || ep.link_embed ? <Link key={ep.slug + i} to={watchUrl(movie.slug, server.id, ep.slug)} replace state={{autoplay:true}} onClick={onEpisode} aria-current={episodeSlug === ep.slug ? 'true' : undefined}>{ep.name}</Link> : <span className="unavailable" key={ep.slug + i}>{ep.name}</span>)}</div>{!server?.server_data.length && <p className="empty-state">Chưa có tập để phát</p>}</section>;
+export function EpisodeSelector({ movie, serverId, episodeSlug, onServer, onEpisode, options, original=false }) {
+  const server=movie.episodes?.find(s=>s.id===serverId);
+
+  return <section className="episode-panel" aria-label="Chọn tập">
+    <div className="server-list" role="group" aria-label="Chọn server">{options.map(({group,ep,primary,label,active})=>{
+      return <button key={(primary?'main:':'alt:')+group.id} className={active?'selected':''}
+        onClick={()=>{if(!active)onServer(group,ep,!primary);}} aria-pressed={active}>{label}</button>;
+    })}</div>
+    <div className="episodes">{server?.server_data.map((ep,i)=>playable(ep)
+      ? <Link key={ep.slug+i} to={watchUrl(movie.slug,server.id,ep.slug,original)} replace state={{autoplay:true}} onClick={onEpisode} aria-current={episodeSlug===ep.slug?'true':undefined}>{ep.name}</Link>
+      : <span className="unavailable" key={ep.slug+i}>{ep.name}</span>)}</div>
+    {!server?.server_data.length&&<p className="empty-state">Chưa có tập để phát</p>}
+  </section>;
 }

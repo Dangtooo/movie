@@ -4,7 +4,7 @@
 .binge-name{min-width:0;flex:1}
 .binge-name h1,.binge-name span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .binge-player .binge-name h1{font-size:16px;font-weight:650}
-.binge-source{background:#ffffff17;border:1px solid #ffffff30;color:white;border-radius:6px;font-size:14px;padding:8px 13px}
+
 .binge-player>p{padding:9px var(--gutter);background:#392b17;color:#ffe3ae;font-size:14px}
 .binge-bar .party-panel{top:100%;right:var(--gutter)}
-@media(max-width:720px){.binge-player .binge-bar{padding:6px 8px;gap:4px}.binge-player .binge-name h1{font-size:13px}.binge-source{padding:8px;font-size:12px}.binge-bar .player-icon{min-width:32px;width:32px}.binge-bar .party-button{padding:8px}}
+@media(max-width:720px){.binge-player .binge-bar{padding:6px 8px;gap:4px}.binge-player .binge-name h1{font-size:13px}.binge-bar .player-icon{min-width:32px;width:32px}.binge-bar .party-button{padding:8px}}

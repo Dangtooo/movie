@@ -288,7 +288,9 @@ svg { flex-shrink: 0; }
 .player-top { position: absolute; inset: 0 0 auto; padding: 27px var(--gutter) 40px; display: flex; align-items: center; gap: 20px; background: linear-gradient(180deg,#000b,transparent); }
 .player-top h1 { font-size: 22px; font-weight: 500; line-height: 1.4; }
 .player-top span { font-size: 13px; color: #ccc; }
-.player-top .episodes-toggle { margin-left: auto; }
+.player-top .server-toggle { display:flex; align-items:center; gap:7px; min-height:40px; flex-shrink:0; padding:8px 13px; color:white; background:#ffffff12; border:1px solid #ffffff40; border-radius:22px; font-size:14px; }
+.player-top .server-toggle:hover { background:#ffffff24; }
+@media(max-width:720px){.player-top .server-toggle { padding:8px; }.server-toggle b{display:none;}.player-top>div{min-width:0;}}
 .player-top, .player-bottom { pointer-events: auto; }
 .player-ui:not(.visible) .player-top, .player-ui:not(.visible) .player-bottom { pointer-events: none; }
 .player-icon { min-width: 44px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 0; padding: 0; color: #fff; position: relative; transition: transform 150ms; }

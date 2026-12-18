@@ -25,7 +25,7 @@ export function withBinge(movie,servers){
   })}));
   if(!groups.some(s=>s.server_data.length)){
     const ep={name:'Full',slug:'full'},path=bingePath(movie,ep);
-    if(path?.startsWith('/embed/movie/'))groups.push({id:'b19e000000000001',server_name:'Binge',server_data:[{...ep,binge:path}]});
+    if(path?.startsWith('/embed/movie/'))groups.push({id:'b19e000000000001',server_name:'Server chính',server_data:[{...ep,binge:path}]});
   }
   return groups;
 }
@@ -44,7 +44,13 @@ export class BingeMedia extends EventTarget {
   send(command,value){
     if(this.readyState)this.frame.current?.contentWindow?.postMessage({source:'bingeapi_player_command',command,value},BINGE_ORIGIN);
   }
-  get currentTime(){return this.position;}
+  // The iframe sends time roughly once per second. Extrapolate only between
+  // recent samples, never across buffering, pauses or lost player events.
+  get currentTime(){
+    if(this.paused||this.buffering||this.sampleAt==null)return this.position;
+    const elapsed=Math.min(1.5,(performance.now()-this.sampleAt)/1000);
+    return Math.min(this.duration||Infinity,this.position+elapsed);
+  }
   set currentTime(seconds){if(Number.isFinite(seconds)&&seconds>=0)this.send('seek',seconds);}
   play(){this.send('play');return Promise.resolve();}
   pause(){this.send('pause');}
@@ -54,6 +60,11 @@ export class BingeMedia extends EventTarget {
     const {event,info}=data;
     if(event==='error'||event==='serverchange')return event;
     if(['time','duration','seek'].includes(event)&&(!Number.isFinite(info)||info<0||info>604800))return;
+    if(event==='buffering'&&typeof info!=='boolean')return;
+    if(['play','pause','buffering','seek','time'].includes(event)){
+      this.position=this.currentTime;
+      this.sampleAt=performance.now();
+    }
     let signal;
     switch(event){
       case 'duration': if(!info)return;this.duration=info;signal='loadedmetadata';break;
@@ -61,7 +72,7 @@ export class BingeMedia extends EventTarget {
       case 'pause': this.paused=true;signal='pause';break;
       case 'ended': this.paused=true;this.ended=true;if(this.duration)this.position=this.duration;signal='ended';break;
       case 'seek': case 'time': this.position=info;signal=event==='seek'?'seeked':'timeupdate';break;
-      case 'buffering': if(typeof info!=='boolean')return;this.buffering=info;signal=info?'waiting':'canplay';break;
+      case 'buffering': this.buffering=info;signal=info?'waiting':'canplay';break;
       default:return;
     }
     this.readyState=this.buffering?2:4;

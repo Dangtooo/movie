@@ -25,6 +25,7 @@ it('uses show, season and actual episode, not the list index; leaves specials to
   expect(url.origin).toBe(BINGE_ORIGIN);expect(Object.fromEntries(url.searchParams)).toMatchObject({autoplay:'0',autonext:'0',episodes:'0',next:'0',resume:'0',sub_lang:'vie',sub_os:'1'});
 });
 it('only accepts signals from the mounted Binge window and targets commands to that exact origin',()=>{
+  const clock=vi.spyOn(performance,'now').mockReturnValue(1000);
   const source={postMessage:vi.fn()},media=new BingeMedia({current:{contentWindow:source}});
   const signal=(event,info,overrides)=>media.receive({origin:BINGE_ORIGIN,source,data:{source:'bingeapi_player',event,info},...overrides});
   media.pause();expect(source.postMessage).not.toHaveBeenCalled();
@@ -34,5 +35,9 @@ it('only accepts signals from the mounted Binge window and targets commands to t
   follow(media,[],{playing:true,position:45,rate:1});
   expect(source.postMessage.mock.calls).toEqual([[{source:'bingeapi_player_command',command:'seek',value:45},BINGE_ORIGIN],[{source:'bingeapi_player_command',command:'play',value:undefined},BINGE_ORIGIN]]);
   signal('play');signal('seek',45);expect(media.paused).toBe(false);expect(media.currentTime).toBe(45);
+  clock.mockReturnValue(1800);expect(media.currentTime).toBeCloseTo(45.8);
+  signal('buffering',true);clock.mockReturnValue(3000);expect(media.currentTime).toBeCloseTo(45.8);
+  signal('buffering',false);clock.mockReturnValue(3300);expect(media.currentTime).toBeCloseTo(46.1);
+  clock.mockRestore();
   follow(media,[],{playing:false,position:45,rate:1});expect(source.postMessage.mock.calls.at(-1)[0].command).toBe('pause');
 });
