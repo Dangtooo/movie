@@ -8,10 +8,11 @@ import {eventVersion} from './events';
 import {getStorageScope,saveLocalProgress} from './storage';
 import './binge.css';
 
-export default function BingePlayer({movie,server,episode,progress,onBack,onEpisodes,onNext,onEnded}){
+export default function BingePlayer({movie,server,episode,progress,onBack,onEpisodes,onNext,onEnded,tv=false}){
   const frame=useRef(null),timeline=useRef([]),media=useRef(null),initial=useRef(progress);
   if(!media.current)media.current=new BingeMedia(frame);
   const [following,setFollowing]=useState(false),[notice,setNotice]=useState(''),[offline,setOffline]=useState(false);
+  const [tvPaused,setTvPaused]=useState(true);
   const invited=new URLSearchParams(location.hash.split('?')[1]).has('room');
   const callbacks=useRef({});callbacks.current={onEnded,movie,server,episode};
   useEffect(()=>{
@@ -33,6 +34,7 @@ export default function BingePlayer({movie,server,episode,progress,onBack,onEpis
     function receive(message){
       const event=video.receive(message);
       if(!event)return;
+      if(tv&&['play','pause','ended'].includes(event))setTvPaused(video.paused);
       if(event==='error'){setNotice('Không phát được phim. Hãy thử đổi server.');return;}
       if(event==='duration'||event==='serverchange')clearTimeout(timer);
       if(event==='duration'&&resume>0){
@@ -55,16 +57,21 @@ export default function BingePlayer({movie,server,episode,progress,onBack,onEpis
     const flush=()=>{if(measured)save(true);};
     window.addEventListener('message',receive);window.addEventListener('pagehide',flush);
     return ()=>{active=false;clearTimeout(timer);window.removeEventListener('message',receive);window.removeEventListener('pagehide',flush);flush();};
-  },[invited]);
+  },[invited,tv]);
   return <section className="binge-player">
     <div className="player-top binge-bar">
       <button className="player-icon" aria-label="Quay lại" onClick={onBack}><ArrowLeft/></button>
       <div className="binge-name"><h1>{movie.name}</h1><span>Server chính · {episode.name}{following?' · Theo chủ phòng':''}</span></div>
+      {tv&&!following&&<div className="tv-transport">
+        <button aria-label="Lùi 10 giây" onClick={()=>{media.current.currentTime=Math.max(0,media.current.currentTime-10);}}>−10s</button>
+        <button data-tv-toggle aria-label={tvPaused?'Phát':'Tạm dừng'} onClick={()=>{const v=media.current;v.paused?v.play():v.pause();}}>Phát / Dừng</button>
+        <button aria-label="Tiến 10 giây" onClick={()=>{const v=media.current;v.currentTime=Math.min(v.duration||Infinity,v.currentTime+10);}}>+10s</button>
+      </div>}
       <WatchParty videoRef={media} timeline={timeline} movie={movie} server={server} episode={episode} available onFollowing={setFollowing} bingePath={episode.binge}/>
       {onNext&&!following&&<button className="player-icon" aria-label="Tập tiếp" onClick={onNext}><SkipForward/></button>}
       <button className="server-toggle" aria-label="Server và tập" onClick={onEpisodes}><List size={20}/><b>Server và tập</b></button>
     </div>
     {(notice||offline)&&<p role="status">{notice||'Tiến độ đã lưu trên thiết bị, chưa đồng bộ được.'}</p>}
-    <iframe ref={frame} title={'Server chính · '+movie.name+' · '+episode.name} src={bingeUrl(episode.binge,invited)} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/>
+    <iframe ref={frame} tabIndex={tv?-1:undefined} title={'Server chính · '+movie.name+' · '+episode.name} src={bingeUrl(episode.binge,invited)} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/>
   </section>;
 }
