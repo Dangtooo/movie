@@ -7,14 +7,36 @@ import {BINGE_ORIGIN} from './binge';
 
 vi.mock('./api',()=>({getSessionVersion:()=>1,api:vi.fn(async()=>({saved:true}))}));
 const props={movie:{slug:'test-film',name:'Film',provider:'kk'},server:{id:'31d280a329bf7f5f'},episode:{name:'Full',slug:'full',binge:'/embed/movie/83533'},onEnded:vi.fn(),onEpisodes:vi.fn()};
-function mount(){
-  const view=render(<BingePlayer {...props} progress={{position:66,event_version:20}}/>);
+function mount(extra={}){
+  const view=render(<BingePlayer {...props} {...extra} progress={{position:66,event_version:20}}/>);
   const frame=view.container.querySelector('iframe');
   const send=vi.spyOn(frame.contentWindow,'postMessage').mockImplementation(()=>{});
   const signal=(event,info=null)=>act(()=>{window.dispatchEvent(new MessageEvent('message',{origin:BINGE_ORIGIN,source:frame.contentWindow,data:{source:'bingeapi_player',event,info}}));});
   return {ui:within(view.container),send,signal};
 }
-afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();location.hash='';});
+afterEach(()=>{cleanup();vi.useRealTimers();vi.clearAllMocks();vi.unstubAllGlobals();location.hash='';});
+it('only falls back on TV when playback fails to advance, even if metadata arrived',()=>{
+  vi.useFakeTimers();
+  const onStartupFailure=vi.fn(),{signal,ui,send}=mount({tv:true,onStartupFailure});
+  fireEvent.click(ui.getByLabelText('Phát'));
+  expect(send.mock.calls[0][0].command).toBe('play');
+  signal('duration',300);signal('serverchange');signal('play');signal('time',0);
+  act(()=>vi.advanceTimersByTime(15000));
+  expect(onStartupFailure).toHaveBeenCalledOnce();
+});
+it('keeps advancing video, intentional pauses and invited guests on their chosen server',()=>{
+  vi.useFakeTimers();
+  for(const mode of ['advancing','paused','invited']){
+    if(mode==='invited')location.hash='#/watch/test?room='+'a'.repeat(64);
+    const onStartupFailure=vi.fn(),{signal}=mount({tv:true,onStartupFailure});
+    signal('play');signal('time',1);
+    if(mode==='advancing')signal('time',2);
+    if(mode==='paused')signal('pause');
+    act(()=>vi.advanceTimersByTime(16000));
+    expect(onStartupFailure).not.toHaveBeenCalled();
+    cleanup();
+  }
+});
 it('restores once, saves measured progress in the existing profile schema and opens the shared server picker',()=>{
   const {signal,send,ui}=mount();
   signal('duration',300);signal('duration',300);

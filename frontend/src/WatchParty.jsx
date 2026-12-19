@@ -22,7 +22,7 @@ export function follow(video,timeline,packet,elapsed=0,force=false){
   if(video.paused&&!video.ended)return video.play();
 }
 
-export default function WatchParty({videoRef,timeline,movie,server,episode,available,onFollowing,bingePath}){
+export default function WatchParty({videoRef,timeline,movie,server,episode,available,onFollowing,bingePath,onConnection}){
   const invitation=new URLSearchParams(location.hash.split('?')[1]).get('room');
   const [panel,setPanel]=useState(!!invitation),[connection,setConnection]=useState(null);
   const [room,setRoom]=useState(''),[count,setCount]=useState(0),[copied,setCopied]=useState(false);
@@ -31,6 +31,7 @@ export default function WatchParty({videoRef,timeline,movie,server,episode,avail
   const [syncing,setSyncing]=useState(false);
   const identity=JSON.stringify([movie.slug,server.id,episode.slug,...(bingePath?[bingePath]:[])]);
   const host=connection?.host;
+  useEffect(()=>{onConnection?.(!!connection);},[connection,onConnection]);
   const link=room?location.origin+location.pathname+'#'+watchUrl(movie.slug,server.id,episode.slug)+(bingePath?'':'&source=original')+'&room='+room:'';
   const show=()=>{setPanel(true);setCopied(false);};
   function start(join){

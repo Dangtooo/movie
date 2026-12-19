@@ -42,7 +42,7 @@ export class BingeMedia extends EventTarget {
     this.paused=true;this.ended=false;this.playbackRate=1;this.buffering=false;
   }
   send(command,value){
-    if(this.readyState)this.frame.current?.contentWindow?.postMessage({source:'bingeapi_player_command',command,value},BINGE_ORIGIN);
+    if(this.readyState||command==='play')this.frame.current?.contentWindow?.postMessage({source:'bingeapi_player_command',command,value},BINGE_ORIGIN);
   }
   // The iframe sends time roughly once per second. Extrapolate only between
   // recent samples, never across buffering, pauses or lost player events.

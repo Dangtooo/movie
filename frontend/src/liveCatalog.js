@@ -93,7 +93,7 @@ export function remote(provider,path,params={},force=false){
   for(const [key,value] of Object.entries(params))if(value)url.searchParams.set(key,value);
   // Only page data is shared. Detail payloads contain playback links; useMovie
   // already deduplicates and caches them separately for each session.
-  const detail=path.startsWith('/phim/')||path.startsWith('/film/');
+  const detail=path.startsWith('/phim/')||path.startsWith('/film/')||path.startsWith('/tmdb/');
   const key=detail?Symbol():url.href,hit=cache.get(key);
   if(!force&&hit?.until>Date.now())return Promise.resolve(hit.data);
   if(pending.has(key))return pending.get(key);

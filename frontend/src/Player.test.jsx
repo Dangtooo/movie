@@ -84,6 +84,13 @@ describe('player lifecycle and persistence', () => {
     expect(body).not.toHaveProperty('position');
     expect(body).not.toHaveProperty('duration');
   });
+  it('keeps NguonC sandboxed without the persistent embed overlay',async()=>{
+    const {container}=await mount({tv:true,movie:{...movie,provider:'nc'},episode:{...episode,link_m3u8:''},onEpisodes:vi.fn()});
+    expect(container.querySelector('.embed-note')).toBeNull();
+    expect(container.querySelector('.party-button')).toBeNull();
+    expect(container.querySelector('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-presentation');
+    expect(container.querySelector('.server-toggle')).not.toBeNull();
+  });
   it('explains embed-only sources and provides recovery without claiming the remote player works',async()=>{
     const onRefreshSource=vi.fn(),onEpisodes=vi.fn();
     const {container}=await mount({episode:{...episode,link_m3u8:''},onRefreshSource,onEpisodes});

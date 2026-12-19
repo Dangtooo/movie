@@ -1,0 +1,33 @@
+import {afterEach,expect,it,vi} from 'vitest';
+import {webcrypto} from 'node:crypto';
+import {alternativeEpisode,alternativeGroups,lookupPath} from './alternative';
+const movie={provider:'nc',tmdb_type:'movie',tmdb_id:'83533',year:2025,imdb_id:'tt1757678'};
+const ep={name:'Full',slug:'tap-full',link_embed:'https://embed.test/frame'};
+const server={server_name:'Vietsub #1',server_data:[ep]};
+const hls='https://media.example/test.m3u8';
+const kk={movie:{tmdb:{id:83533,type:'movie'},year:2025,imdb:{id:'tt1757678'}},episodes:[{server_name:'Vietsub',server_data:[{name:'Full',slug:'full',link_m3u8:hls}]}]};
+afterEach(()=>vi.unstubAllGlobals());
+it('checks a matching alternate stream without changing public identities or caching media payloads',async()=>{
+  vi.stubGlobal('crypto',webcrypto);
+  const fetch=vi.fn(async()=>Response.json(kk));vi.stubGlobal('fetch',fetch);
+  const groups=await alternativeGroups(movie);
+  expect(fetch.mock.calls[0][0]).toBe('https://phimapi.com/tmdb/movie/83533');
+  expect(alternativeEpisode(movie,server,ep,groups)).toEqual({...ep,link_m3u8:hls});
+  expect(alternativeEpisode(movie,{...server,server_name:'Thuyết Minh'},ep,groups)).toBe(ep);
+  expect(await alternativeGroups({...movie,imdb_id:'tt1111111'})).toEqual([]);
+  expect(await alternativeGroups({...movie,year:2020})).toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+it('does not substitute seasons, specials, ambiguous or missing episodes',async()=>{
+  const tv={...movie,tmdb_type:'tv',tmdb_season:4};
+  expect(lookupPath({...tv,tmdb_season:0})).toBeNull();
+  expect(lookupPath({...tv,tmdb_id:'../bad'})).toBeNull();
+  vi.stubGlobal('fetch',async()=>Response.json({...kk,movie:{tmdb:{id:83533,type:'tv',season:3}}}));
+  expect(await alternativeGroups(tv)).toEqual([]);
+  const second={name:'Tập 2',slug:'tap-2'},matched={name:'Tập 02',slug:'tap-02',link_m3u8:hls};
+  const pick=rows=>alternativeEpisode(tv,server,second,[{server_name:'Vietsub',server_data:rows}]);
+  expect(pick([matched]).link_m3u8).toBe(hls);
+  expect(pick([matched,matched])).toBe(second);
+  expect(pick([{...matched,name:'Tập 1',slug:'tap-01'}])).toBe(second);
+  expect(pick([{...matched,name:'OVA'}])).toBe(second);
+});

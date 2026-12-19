@@ -70,3 +70,23 @@
 .tv .binge-bar { padding:1.1vw 2.4vw; }
 .tv .player-icon { border-radius:50%; min-width:3vw; width:3vw; height:3vw; }
 .tv .player-icon svg { width:1.85vw; height:1.85vw; }
+
+/* Use short composited transitions: no animation loop or layout on remote input. */
+@keyframes tv-enter { from { opacity:0; transform:translateY(.72vw); } to { opacity:1; transform:translateY(0); } }
+@keyframes tv-reveal { from { opacity:0; transform:scale(1.025); } to { opacity:1; transform:scale(1); } }
+@keyframes tv-open { from { opacity:0; transform:scale(.975); } to { opacity:1; transform:scale(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  .tv-hero { overflow:hidden; }
+  .tv-art { animation:tv-reveal .52s ease-out both; }
+  .tv-copy,.tv-page>h1,.tv-login>div { animation:tv-enter .27s ease-out both; }
+  .tv-rail,.tv-grid,.tv-episodes { animation:tv-enter .23s .04s ease-out backwards; }
+  .tv .episodes-dialog[open],.tv .party-panel,.tv-login .landing-auth-card { animation:tv-open .18s ease-out; }
+  .tv-poster,.tv-actions button,.tv-episodes button,.tv-nav a,.tv-logout,.tv .server-list button,.tv .episodes a,.tv .tv-transport button {
+    transition:transform .15s ease-out,background-color .14s,color .14s,box-shadow .14s;
+  }
+  .tv-card img { transition:transform .28s ease-out; }
+  .tv-card:focus img { transform:scale(1.045); }
+  .tv-nav a:focus,.tv-logout:focus { transform:translateX(.28vw); }
+  .tv-actions button:focus,.tv-episodes button:focus,.tv .episodes a:focus { transform:scale(1.035); }
+  .tv-actions button:active,.tv-card:active .tv-poster { transform:scale(.98); }
+}
