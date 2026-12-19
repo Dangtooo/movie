@@ -37,7 +37,9 @@ jobs:
           cache-disabled: true
       - name: Build release
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
           gradle -p mobile/android --no-daemon assembleRelease
       - name: Sign and verify APK
         env:
@@ -74,7 +76,7 @@ jobs:
           mkdir Payload
           ditto "$RUNNER_TEMP/CinevoBuild/Build/Products/Release-iphoneos/Cinevo.app" Payload/Cinevo.app
           plutil -lint Payload/Cinevo.app/Info.plist
-          lipo -verify_arch arm64 Payload/Cinevo.app/Cinevo
+          lipo Payload/Cinevo.app/Cinevo -verify_arch arm64
           ditto -c -k --keepParent --norsrc Payload Cinevo-unsigned.ipa
           unzip -tq Cinevo-unsigned.ipa
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
