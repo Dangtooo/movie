@@ -8,18 +8,31 @@ import {eventVersion} from './events';
 import {getStorageScope,saveLocalProgress} from './storage';
 import './binge.css';
 
-export default function BingePlayer({movie,server,episode,progress,onBack,onEpisodes,onNext,onEnded,tv=false}){
+export default function BingePlayer({movie,server,episode,progress,onBack,onEpisodes,onNext,onEnded,tv=false,onStartupFailure}){
   const frame=useRef(null),timeline=useRef([]),media=useRef(null),initial=useRef(progress);
   if(!media.current)media.current=new BingeMedia(frame);
   const [following,setFollowing]=useState(false),[notice,setNotice]=useState(''),[offline,setOffline]=useState(false);
   const [tvPaused,setTvPaused]=useState(true);
   const invited=new URLSearchParams(location.hash.split('?')[1]).has('room');
-  const callbacks=useRef({});callbacks.current={onEnded,movie,server,episode};
+  const [connected,setConnected]=useState(false);
+  const callbacks=useRef({});
+  callbacks.current={onEnded,movie,server,episode,onStartupFailure,connected};
   useEffect(()=>{
     const video=media.current,owner=getStorageScope(),sessionVersion=getSessionVersion();
     let active=true,measured=false,lastRemote=0,lastLocal=0,opened=false;
     let resume=!invited&&!initial.current?.completed?initial.current?.position||0:0;
-    const timer=setTimeout(()=>setNotice('Chưa nhận được tín hiệu phát. Nhấn Play trong khung phim nếu có.'),15000);
+    // Metadata/Play alone does not mean frames are advancing. Only recover
+    // once on TV startup, never while paused or already watching together.
+    let firstTime=null,started=false,timer;
+    function failStartup(){
+      if(!active||started)return;
+      const current=callbacks.current;
+      if(tv&&!invited&&!current.connected&&current.onStartupFailure){
+        started=true;
+        current.onStartupFailure();
+      }else setNotice('Chưa nhận được tín hiệu phát. Nhấn Play hoặc chọn server khác.');
+    }
+    timer=setTimeout(failStartup,15000);
     function save(remote){
       if(!opened||getStorageScope()!==owner||getSessionVersion()!==sessionVersion)return;
       const {movie,server,episode}=callbacks.current;
@@ -35,14 +48,26 @@ export default function BingePlayer({movie,server,episode,progress,onBack,onEpis
       const event=video.receive(message);
       if(!event)return;
       if(tv&&['play','pause','ended'].includes(event))setTvPaused(video.paused);
-      if(event==='error'){setNotice('Không phát được phim. Hãy thử đổi server.');return;}
-      if(event==='duration'||event==='serverchange')clearTimeout(timer);
+      if(event==='error'){
+        setNotice('Không phát được phim. Hãy thử đổi server.');
+        if(tv&&!started){clearTimeout(timer);timer=setTimeout(failStartup,2500);}
+        return;
+      }
+      if(!tv&&(event==='duration'||event==='serverchange'))clearTimeout(timer);
+      if(tv&&event==='pause'&&opened){clearTimeout(timer);started=true;}
+      if(tv&&event==='time'&&!started){
+        if(firstTime!==null&&video.position>firstTime+.05&&!video.paused){
+          started=true;clearTimeout(timer);
+        }
+        firstTime=video.position;
+      }
       if(event==='duration'&&resume>0){
         if(resume<video.duration-1)video.currentTime=resume;
         resume=0;
       }
       if(event==='play'||event==='time'&&video.currentTime>0){
-        clearTimeout(timer);setNotice('');
+        if(!tv)clearTimeout(timer);
+        setNotice('');
         if(!opened){opened=true;save(true);}
       }
       if(event==='time'||event==='seek'||event==='ended'){
@@ -67,7 +92,7 @@ export default function BingePlayer({movie,server,episode,progress,onBack,onEpis
         <button data-tv-toggle aria-label={tvPaused?'Phát':'Tạm dừng'} onClick={()=>{const v=media.current;v.paused?v.play():v.pause();}}>Phát / Dừng</button>
         <button aria-label="Tiến 10 giây" onClick={()=>{const v=media.current;v.currentTime=Math.min(v.duration||Infinity,v.currentTime+10);}}>+10s</button>
       </div>}
-      <WatchParty videoRef={media} timeline={timeline} movie={movie} server={server} episode={episode} available onFollowing={setFollowing} bingePath={episode.binge}/>
+      <WatchParty videoRef={media} timeline={timeline} movie={movie} server={server} episode={episode} available onConnection={setConnected} onFollowing={setFollowing} bingePath={episode.binge}/>
       {onNext&&!following&&<button className="player-icon" aria-label="Tập tiếp" onClick={onNext}><SkipForward/></button>}
       <button className="server-toggle" aria-label="Server và tập" onClick={onEpisodes}><List size={20}/><b>Server và tập</b></button>
     </div>

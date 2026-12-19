@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams, useLocation } from 'react-rout
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Play, X } from 'lucide-react';
 import { useMovie } from '../useMovie';
+import { useAlternative } from '../tv/useAlternative';
 import { useApi } from '../api';
 import { EpisodeSelector, State } from '../components';
 import { serverOptions, resumeTarget, playable, watchUrl } from '../playback';
@@ -27,10 +28,13 @@ export default function Watch({tv=false}){
   const original=!!(selectedEpisode?.link_m3u8||selectedEpisode?.link_embed);
   const useBinge=!!selectedEpisode?.binge&&(!original||params.get('source')!=='original');
   const ActivePlayer=useBinge?BingePlayer:Player;
+  const invited=params.has('room');
+  const resolved=useAlternative(movie,selectedServer,selectedEpisode,!useBinge&&(tv||invited));
+  const canRecover=tv&&useBinge&&original&&!invited&&!drawer&&!location.state?.manualServer;
   const preferOriginal=params.get('source')==='original';
   const options=serverOptions(movie,server||target?.server,episode||target?.ep,preferOriginal&&!useBinge);
   function changeServer(group,ep,original){
-    navigate(watchUrl(slug,group.id,ep.slug,original),{replace:true,state:{autoplay:true}});
+    navigate(watchUrl(slug,group.id,ep.slug,original),{replace:true,state:{autoplay:true,manualServer:true}});
     setDrawer(false);setEnded('');
   }
   const key=selectedServer?.id+'/'+selectedEpisode?.slug;
@@ -45,7 +49,7 @@ export default function Watch({tv=false}){
 
   const back=()=>{if(window.history.state?.idx>0)navigate(-1);else navigate('/trang-chu');};
   if(!movie)return <div className="watch-loading"><button className="button secondary" onClick={back}>Quay lại</button><State {...resource}/></div>;
-  return <div className="watch-page">{!selectedServer||!selectedEpisode?<div className="watch-loading"><p>Tập hoặc server không còn khả dụng.</p><button className="button primary" onClick={()=>setDrawer(true)}>Chọn tập</button><button className="button secondary" onClick={back}>Quay lại</button></div>:library.loading&&!local.length?<div className="watch-loading" role="status">Đang khôi phục tiến độ…</div>:<Suspense fallback={<div className="watch-loading" role="status">Đang tải trình phát…</div>}><ActivePlayer tv={tv} key={key} serverLabel={options.find(o=>o.active)?.label} movie={movie} server={selectedServer} episode={selectedEpisode} progress={progress} autoPlay={!!location.state?.autoplay} onBack={back} onRefreshSource={resource.retry} onEpisodes={()=>setDrawer(true)} onEnded={()=>setEnded(key)} onNext={next?()=>navigate(watchUrl(slug,server.id,next.slug,preferOriginal),{replace:true}):undefined}/></Suspense>}
+  return <div className="watch-page">{!selectedServer||!selectedEpisode?<div className="watch-loading"><p>Tập hoặc server không còn khả dụng.</p><button className="button primary" onClick={()=>setDrawer(true)}>Chọn tập</button><button className="button secondary" onClick={back}>Quay lại</button></div>:!resolved?<div className="watch-loading" role="status"><button className="button secondary" onClick={back}>Quay lại</button>Đang tìm bản phát cho TV…</div>:library.loading&&!local.length?<div className="watch-loading" role="status">Đang khôi phục tiến độ…</div>:<Suspense fallback={<div className="watch-loading" role="status">Đang tải trình phát…</div>}><ActivePlayer tv={tv} onStartupFailure={canRecover?()=>changeServer(selectedServer,selectedEpisode,true):undefined} key={key} serverLabel={options.find(o=>o.active)?.label} movie={movie} server={selectedServer} episode={resolved} progress={progress} autoPlay={!!location.state?.autoplay} onBack={back} onRefreshSource={resource.retry} onEpisodes={()=>setDrawer(true)} onEnded={()=>setEnded(key)} onNext={next?()=>navigate(watchUrl(slug,server.id,next.slug,preferOriginal),{replace:true}):undefined}/></Suspense>}
     <AnimatePresence>{ended===key&&next&&<motion.div className="next-episode-toast" initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} exit={{opacity:0}}><button className="button primary" onClick={()=>navigate(watchUrl(slug,server.id,next.slug,preferOriginal),{replace:true})}><Play size={18} fill="currentColor"/>Phát tiếp: {next.name}</button></motion.div>}</AnimatePresence>
     <dialog ref={dialog} data-episodes-dialog={drawer?'true':undefined} className="episodes-dialog" aria-label="Server và tập" onCancel={e=>{e.preventDefault();setDrawer(false);}} onClick={e=>{if(e.target===e.currentTarget)setDrawer(false);}}><div className="episodes-dialog-panel"><div className="dialog-heading"><h2>Server và tập</h2><button className="round-button" aria-label="Đóng danh sách tập" onClick={()=>setDrawer(false)}><X size={22}/></button></div><EpisodeSelector options={options} movie={movie} original={preferOriginal&&!useBinge} serverId={server?.id||target?.server?.id||movie.episodes?.[0]?.id} episodeSlug={episode?.slug} onServer={changeServer} onEpisode={()=>setDrawer(false)}/></div></dialog>
   </div>;
